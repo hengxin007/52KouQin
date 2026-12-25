@@ -64,7 +64,26 @@ const (
 	secMandatoryMediumRID = 0x00002000
 	secMandatoryHighRID   = 0x00003000
 	secMandatorySystemRID = 0x00004000
+
+	// Calibrated real-game harmonica timing safeguards (wall-clock seconds)
+	minHoldWallSec       = 0.035 // Minimum hold duration so frame-polled games don't drop notes
+	minTapWallSec        = 0.020 // Hard floor on extremely tight consecutive notes
+	releaseGapWallSec    = 0.015 // Gap before next note so notes don't slur/stick
+	repeatKeyGapWallSec  = 0.030 // Same scale key repeat release gap to prevent swallowed repeats
+	modHoldMaxWallSec    = 0.500 // Max gap to retain Right/Middle modifiers across notes
+	maxNoteLatenessSec   = 0.250 // Protective abort if system freezes > 250ms
 )
+
+// modifierLeadWallSec returns how early mouse modifiers should press before the scale key.
+func modifierLeadWallSec(mask MouseMod) float64 {
+	if mask&(MouseLeft|MouseRight) != 0 {
+		return 0.012 // 12ms lead for octave shift
+	}
+	if mask&MouseMid != 0 {
+		return 0.008 // 8ms lead for sharp semitone
+	}
+	return 0
+}
 
 // winMouseInput matches Windows MOUSEINPUT on x64 (32 bytes).
 type winMouseInput struct {
@@ -113,7 +132,7 @@ func charToScanCode(ch byte) (scan uint16, vk uint16, ok bool) {
 	return uint16(sc), vk, true
 }
 
-func sendKeyScan(scan uint16, down bool) {
+func sendKeyScan(scan uint16, down bool) bool {
 	var in winInput
 	in.typ = inputKeyboard
 	ki := (*winKeybdInput)(unsafe.Pointer(&in.mi))
@@ -122,10 +141,11 @@ func sendKeyScan(scan uint16, down bool) {
 	if !down {
 		ki.dwFlags |= keyeventfKeyUp
 	}
-	_, _, _ = procSendInput.Call(1, uintptr(unsafe.Pointer(&in)), unsafe.Sizeof(in))
+	r, _, _ := procSendInput.Call(1, uintptr(unsafe.Pointer(&in)), unsafe.Sizeof(in))
+	return r == 1
 }
 
-func sendMouseButton(btn MouseMod, down bool) {
+func sendMouseButton(btn MouseMod, down bool) bool {
 	var in winInput
 	in.typ = inputMouse
 	switch btn {
@@ -148,47 +168,105 @@ func sendMouseButton(btn MouseMod, down bool) {
 			in.mi.dwFlags = mouseeventfRightUp
 		}
 	default:
-		return
+		return true
 	}
-	_, _, _ = procSendInput.Call(1, uintptr(unsafe.Pointer(&in)), unsafe.Sizeof(in))
+	r, _, _ := procSendInput.Call(1, uintptr(unsafe.Pointer(&in)), unsafe.Sizeof(in))
+	return r == 1
 }
 
+// heldGuard tracks pressed keyboard scan code and mouse modifiers so every
+// pressed button is deterministically released on note end, pause, or abort.
 type heldGuard struct {
-	dryRun    bool
-	heldScan  uint16
-	heldMouse []MouseMod
+	dryRun           bool
+	heldScan         uint16
+	heldMouseMask    MouseMod
+	lastReleasedScan uint16
+	lastReleasedAt   time.Time
 }
 
-func (h *heldGuard) press(mask MouseMod, scan uint16) {
+// syncMouse adjusts currently held mouse modifiers to target.
+// Returns (anyNewlyPressed, sendOK).
+func (h *heldGuard) syncMouse(target MouseMod) (bool, bool) {
 	if h.dryRun {
-		return
+		newly := (target & ^h.heldMouseMask) != 0
+		h.heldMouseMask = target
+		return newly, true
 	}
-	for _, m := range []MouseMod{MouseLeft, MouseRight, MouseMid} {
-		if mask&m != 0 {
-			sendMouseButton(m, true)
-			h.heldMouse = append(h.heldMouse, m)
+	release := h.heldMouseMask & ^target
+	press := target & ^h.heldMouseMask
+
+	// Release unwanted modifiers first (always release Left first)
+	for _, m := range []MouseMod{MouseLeft, MouseMid, MouseRight} {
+		if release&m != 0 {
+			if !sendMouseButton(m, false) {
+				return false, false
+			}
+			h.heldMouseMask &^= m
 		}
 	}
-	if scan != 0 {
-		sendKeyScan(scan, true)
-		h.heldScan = scan
+
+	newly := false
+	for _, m := range []MouseMod{MouseLeft, MouseRight, MouseMid} {
+		if press&m != 0 {
+			if !sendMouseButton(m, true) {
+				return false, false
+			}
+			h.heldMouseMask |= m
+			newly = true
+		}
 	}
+	return newly, true
+}
+
+func (h *heldGuard) pressKey(scan uint16) bool {
+	if scan == 0 {
+		return true
+	}
+	if h.dryRun {
+		h.heldScan = scan
+		return true
+	}
+	if !sendKeyScan(scan, true) {
+		return false
+	}
+	h.heldScan = scan
+	return true
+}
+
+func (h *heldGuard) releaseKey() bool {
+	if h.heldScan == 0 {
+		return true
+	}
+	sc := h.heldScan
+	h.heldScan = 0
+	h.lastReleasedScan = sc
+	h.lastReleasedAt = time.Now()
+	if h.dryRun {
+		return true
+	}
+	return sendKeyScan(sc, false)
 }
 
 func (h *heldGuard) releaseAll() {
 	if h.dryRun {
 		h.heldScan = 0
-		h.heldMouse = h.heldMouse[:0]
+		h.heldMouseMask = MouseNone
 		return
 	}
+	// Release scale key first, then mouse modifiers in reverse order
 	if h.heldScan != 0 {
-		sendKeyScan(h.heldScan, false)
+		sc := h.heldScan
 		h.heldScan = 0
+		h.lastReleasedScan = sc
+		h.lastReleasedAt = time.Now()
+		sendKeyScan(sc, false)
 	}
-	for i := len(h.heldMouse) - 1; i >= 0; i-- {
-		sendMouseButton(h.heldMouse[i], false)
+	for _, m := range []MouseMod{MouseMid, MouseRight, MouseLeft} {
+		if h.heldMouseMask&m != 0 {
+			sendMouseButton(m, false)
+			h.heldMouseMask &^= m
+		}
 	}
-	h.heldMouse = h.heldMouse[:0]
 }
 
 func queryProcessIntegrityRID(proc windows.Handle) uint32 {
@@ -335,7 +413,39 @@ func (p *HarmonicaPlayer) ClearBreakpoint() {
 	p.bpSongID = ""
 	p.bpSec = 0
 	if p.state == StateIdle {
+		p.elapsedSec = 0
 		p.statusMsg = "就绪 · 切入游戏即可演奏"
+	}
+	p.mu.Unlock()
+	p.emitState()
+}
+
+// SetBreakpoint positions a visual & playable breakpoint (e.g. clicking the scrubber to jump to chorus).
+func (p *HarmonicaPlayer) SetBreakpoint(songID string, songSec, totalSec, speed float64) {
+	if totalSec <= 0 {
+		return
+	}
+	p.StopAndJoin()
+	sec := clampFloat(songSec, 0, math.Max(0, totalSec-0.05))
+	if speed <= 0 {
+		speed = 0.75
+	}
+	p.mu.Lock()
+	p.currentSongID = songID
+	p.totalSec = totalSec
+	p.elapsedSec = sec
+	if sec < 0.1 {
+		p.state = StateIdle
+		p.hasBreakpoint = false
+		p.bpSongID = ""
+		p.bpSec = 0
+		p.statusMsg = "就绪 · 已回到曲首"
+	} else {
+		p.state = StatePaused
+		p.hasBreakpoint = true
+		p.bpSongID = songID
+		p.bpSec = sec
+		p.statusMsg = fmt.Sprintf("已设断点 %s · 按 F2 或点续播从此处开吹", FormatDurationMMSS(sec/speed))
 	}
 	p.mu.Unlock()
 	p.emitState()
@@ -471,7 +581,7 @@ func (p *HarmonicaPlayer) worker(done chan<- struct{}, songID string, plan []Pla
 				if err == windows.ERROR_ACCESS_DENIED && selfRID < secMandatoryHighRID {
 					p.mu.Lock()
 					p.state = StateIdle
-					p.statusMsg = "权限不足(UIPI)：目标以管理员运行，请右键以管理员运行 52KouQing"
+					p.statusMsg = "权限不足(UIPI)：目标以管理员运行，请以管理员身份运行 52KouQing"
 					p.mu.Unlock()
 					p.emitState()
 					return
@@ -482,7 +592,7 @@ func (p *HarmonicaPlayer) worker(done chan<- struct{}, songID string, plan []Pla
 				if targetRID > selfRID && targetRID >= secMandatoryHighRID {
 					p.mu.Lock()
 					p.state = StateIdle
-					p.statusMsg = "权限不足(UIPI)：请右键以管理员身份运行 52KouQing"
+					p.statusMsg = "权限不足(UIPI)：请以管理员身份运行 52KouQing"
 					p.mu.Unlock()
 					p.emitState()
 					return
@@ -527,83 +637,168 @@ func (p *HarmonicaPlayer) worker(done chan<- struct{}, songID string, plan []Pla
 	p.mu.Unlock()
 	p.emitState()
 
-	// 3. Timed playback loop
+	// 3. Calibrated Timed Playback Loop
 	held := &heldGuard{dryRun: dryRun}
 	defer held.releaseAll()
 
 	wallStart := time.Now()
 	lastUIEmit := wallStart
 	completedNaturally := true
-	const maxNoteLatenessSec = 0.25
 
-	waitUntilSongTime := func(targetSongSec float64) bool {
+	abortWith := func(reason string, keepBp bool) {
+		held.releaseAll()
+		p.mu.Lock()
+		p.stopReason = reason
+		p.mu.Unlock()
+		p.keepBpOnStop.Store(keepBp)
+		p.stopReq.Store(true)
+		completedNaturally = false
+	}
+
+	waitUntilWall := func(targetWall time.Time) bool {
 		for {
 			if p.stopReq.Load() || p.pauseReq.Load() {
 				held.releaseAll()
 				return false
 			}
 			if !dryRun && getForegroundWindow() != targetHwnd {
-				held.releaseAll()
-				p.mu.Lock()
-				p.stopReason = "前台窗口切换，已自动停止并释放按键"
-				p.mu.Unlock()
-				p.keepBpOnStop.Store(true)
-				p.stopReq.Store(true)
+				abortWith("前台窗口切换，已自动停止并释放按键", true)
 				return false
 			}
 			now := time.Now()
-			curSongSec := startAtSec + now.Sub(wallStart).Seconds()*speed
-			if now.Sub(lastUIEmit) >= 55*time.Millisecond {
+			if now.Sub(lastUIEmit) >= 50*time.Millisecond {
 				lastUIEmit = now
+				curSongSec := startAtSec + now.Sub(wallStart).Seconds()*speed
 				p.mu.Lock()
 				p.elapsedSec = math.Min(totalDurationSec, curSongSec)
 				p.mu.Unlock()
 				p.emitState()
 			}
-			remWall := (targetSongSec - curSongSec) / speed
-			if remWall <= 0.001 {
+			rem := targetWall.Sub(now)
+			if rem <= 800*time.Microsecond {
 				return true
 			}
-			if remWall > 0.015 {
+			if rem > 14*time.Millisecond {
 				time.Sleep(8 * time.Millisecond)
-			} else {
+			} else if rem > 2*time.Millisecond {
 				time.Sleep(1 * time.Millisecond)
+			} else {
+				time.Sleep(0)
 			}
 		}
+	}
+
+	songSecToWall := func(songSec float64) time.Time {
+		dt := (songSec - startAtSec) / speed
+		return wallStart.Add(time.Duration(dt * float64(time.Second)))
 	}
 
 	for i, n := range plan {
 		if n.StartSec+n.HoldSec <= startAtSec+0.005 {
 			continue
 		}
-		noteStart := math.Max(startAtSec, n.StartSec)
-		if !waitUntilSongTime(noteStart) {
+
+		noteStartSong := math.Max(startAtSec, n.StartSec)
+		dueWall := songSecToWall(noteStartSong)
+
+		// Anti-swallow repeat-key gap: ensure same scale key has been released >= 30ms
+		if scanCodes[i] != 0 && held.lastReleasedScan == scanCodes[i] && !held.lastReleasedAt.IsZero() {
+			minNextWall := held.lastReleasedAt.Add(time.Duration(repeatKeyGapWallSec * float64(time.Second)))
+			if minNextWall.After(dueWall) {
+				dueWall = minNextWall
+			}
+		}
+
+		// Mouse modifier lead time (12ms Left/Right, 8ms Middle) before scale key press
+		leadSec := modifierLeadWallSec(n.MouseMask)
+		modWakeWall := dueWall
+		if leadSec > 0 {
+			modWakeWall = dueWall.Add(-time.Duration(leadSec * float64(time.Second)))
+		}
+		if !waitUntilWall(modWakeWall) {
 			completedNaturally = false
 			break
 		}
 
-		nowSong := startAtSec + time.Since(wallStart).Seconds()*speed
-		if nowSong-noteStart > maxNoteLatenessSec {
-			held.releaseAll()
-			p.mu.Lock()
-			p.stopReason = "系统卡顿迟滞超过 0.25s，已保护性停止"
-			p.mu.Unlock()
-			p.keepBpOnStop.Store(true)
-			p.stopReq.Store(true)
+		// Lateness guard
+		if time.Since(dueWall).Seconds() > maxNoteLatenessSec {
+			abortWith("系统卡顿迟滞超过 0.25s，已保护性停止", true)
+			break
+		}
+
+		// Establish mouse modifiers ahead of scale key
+		newlyPressedMod, ok := held.syncMouse(n.MouseMask)
+		if !ok {
+			abortWith("SendInput 发送鼠标修饰键被拦截，请确认管理员权限", true)
+			break
+		}
+		if newlyPressedMod && leadSec > 0 {
+			minKeyWall := time.Now().Add(time.Duration(leadSec * float64(time.Second)))
+			if minKeyWall.After(dueWall) {
+				dueWall = minKeyWall
+			}
+		}
+
+		if !waitUntilWall(dueWall) {
 			completedNaturally = false
 			break
 		}
 
-		held.press(n.MouseMask, scanCodes[i])
-		if !waitUntilSongTime(n.StartSec + n.HoldSec) {
+		// Press scale key
+		if !held.pressKey(scanCodes[i]) {
+			abortWith("SendInput 发送琴键被拦截，请确认管理员权限", true)
+			break
+		}
+
+		// Compute calibrated wall-clock hold time:
+		// >= 35ms (minTap 20ms hard floor), leaving release gap + next note's modifier lead
+		holdWallSec := math.Max(n.HoldSec/speed, minHoldWallSec)
+		if i+1 < len(plan) {
+			nextStartWall := songSecToWall(plan[i+1].StartSec)
+			gapToNext := nextStartWall.Sub(dueWall).Seconds()
+			nextLead := modifierLeadWallSec(plan[i+1].MouseMask)
+			reserve := releaseGapWallSec
+			// Only reserve extra lead if next note introduces a NEW modifier not retained
+			if nextLead > 0 && (plan[i+1].MouseMask&^n.MouseMask != 0 || plan[i+1].MouseMask&MouseLeft != 0) {
+				reserve = math.Max(reserve, nextLead+0.004)
+			}
+			limit := math.Max(minTapWallSec, gapToNext-reserve)
+			if holdWallSec > limit {
+				holdWallSec = limit
+			}
+		}
+
+		releaseWall := time.Now().Add(time.Duration(holdWallSec * float64(time.Second)))
+		if !waitUntilWall(releaseWall) {
 			completedNaturally = false
 			break
 		}
-		held.releaseAll()
+
+		// Release scale key first
+		if !held.releaseKey() {
+			abortWith("SendInput 释放琴键失败，已尝试全部松键", true)
+			break
+		}
+
+		// Smart modifier retention:
+		// - ALWAYS release MouseLeft immediately (minimize accidental fire time in game)
+		// - Retain MouseRight / MouseMid only if next note needs them within 0.50s
+		keepMask := MouseNone
+		if i+1 < len(plan) {
+			gapToNextWall := (plan[i+1].StartSec - (n.StartSec + n.HoldSec)) / speed
+			if gapToNextWall <= modHoldMaxWallSec {
+				nextNoLeft := plan[i+1].MouseMask & ^MouseLeft
+				keepMask = n.MouseMask & nextNoLeft
+			}
+		}
+		if _, ok := held.syncMouse(keepMask); !ok {
+			abortWith("SendInput 释放鼠标修饰键失败，已安全中止", true)
+			break
+		}
 	}
 
 	if completedNaturally && totalDurationSec > startAtSec {
-		waitUntilSongTime(totalDurationSec)
+		waitUntilWall(songSecToWall(totalDurationSec))
 	}
 	held.releaseAll()
 
@@ -696,6 +891,7 @@ func RunLoopbackSelftest() string {
 	fmt.Fprintf(&log, "=== 52KouQing SendInput 环回自检 ===\n")
 	fmt.Fprintf(&log, "结构体尺寸: INPUT=%d KEYBDINPUT=%d MOUSEINPUT=%d\n",
 		unsafe.Sizeof(winInput{}), unsafe.Sizeof(winKeybdInput{}), unsafe.Sizeof(winMouseInput{}))
+	fmt.Fprintf(&log, "时序保护: 鼠标提前 8/12ms · 同键防吞 30ms · 最短按住 35ms\n")
 
 	clsName, _ := syscall.UTF16PtrFromString("52KouQing_Selftest_Wnd")
 	wndTitle, _ := syscall.UTF16PtrFromString("52KouQing Selftest")
@@ -742,22 +938,22 @@ func RunLoopbackSelftest() string {
 	}
 
 	verify := func(name string, sc, vk uint16) bool {
-		sendKeyScan(sc, true)
+		sentDown := sendKeyScan(sc, true)
 		time.Sleep(25 * time.Millisecond)
 		downSeen := isKeyDown(int(vk))
-		sendKeyScan(sc, false)
+		sentUp := sendKeyScan(sc, false)
 		time.Sleep(25 * time.Millisecond)
 		upSeen := !isKeyDown(int(vk))
 		downMark := "按下✕"
-		if downSeen {
+		if sentDown && downSeen {
 			downMark = "按下✓"
 		}
 		upMark := "释放✕"
-		if upSeen {
+		if sentUp && upSeen {
 			upMark = "释放✓"
 		}
 		fmt.Fprintf(&log, "  键 %s (scan=0x%X): %s %s\n", name, sc, downMark, upMark)
-		return downSeen && upSeen
+		return sentDown && downSeen && sentUp && upSeen
 	}
 
 	pass1 := verify("Z", scZ, vkZ)

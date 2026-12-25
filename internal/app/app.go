@@ -3,6 +3,8 @@ package app
 import (
 	"fmt"
 	"math"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -35,6 +37,10 @@ const (
 	FilterWithModifiers
 )
 
+var transposeKeys = []string{
+	"auto", "0", "+1", "+2", "+3", "+4", "+5", "+6", "-1", "-2", "-3", "-4", "-5", "-6",
+}
+
 type App struct {
 	Store    *core.LibraryStore
 	Player   *core.HarmonicaPlayer
@@ -45,32 +51,38 @@ type App struct {
 	ctx *ui.Context
 
 	// Navigation & UI state signals
-	activeTab    *ui.Signal[NavTab]
-	filterKind   *ui.Signal[FilterKind]
-	cmdOpen      *ui.Signal[bool]
-	cmdQuery     *ui.Signal[string]
-	songs        *ui.Signal[[]core.Song]
-	selectedID   *ui.Signal[string]
-	searchQuery  *ui.Signal[string]
-	darkTheme    *ui.Signal[bool]
-	accentPreset *ui.Signal[string]
-	uiScale      *ui.Signal[float64]
-	speed        *ui.Signal[float64]
-	transposeStr *ui.Signal[string]
-	halfStep     *ui.Signal[bool]
-	loop         *ui.Signal[bool]
-	countdownSec *ui.Signal[int]
-	dryRun       *ui.Signal[bool]
-	windowFilter *ui.Signal[string]
-	hotkeysCfg   *ui.Signal[core.HotkeyConfig]
-	playSnap     *ui.Signal[core.PlaySnapshot]
-	auditionID   *ui.Signal[string]
-	pasteText    *ui.Signal[string]
-	pasteErr     *ui.Signal[string]
-	diagReport   *ui.Signal[core.DiagReport]
-	selftestLog  *ui.Signal[string]
-	selftestBusy *ui.Signal[bool]
-	settingsErr  *ui.Signal[string]
+	activeTab       *ui.Signal[NavTab]
+	filterKind      *ui.Signal[FilterKind]
+	cmdOpen         *ui.Signal[bool]
+	cmdQuery        *ui.Signal[string]
+	renameOpen      *ui.Signal[bool]
+	renameID        *ui.Signal[string]
+	renameDraft     *ui.Signal[string]
+	fileDragOver    *ui.Signal[bool]
+	midiInspect     *ui.Signal[*core.MidiInspectResult]
+	songs           *ui.Signal[[]core.Song]
+	selectedID      *ui.Signal[string]
+	darkTheme       *ui.Signal[bool]
+	accentPreset    *ui.Signal[string]
+	uiScale         *ui.Signal[float64]
+	speed           *ui.Signal[float64]
+	transposeStr    *ui.Signal[string]
+	halfStep        *ui.Signal[bool]
+	loop            *ui.Signal[bool]
+	countdownSec    *ui.Signal[int]
+	dryRun          *ui.Signal[bool]
+	windowFilter    *ui.Signal[string]
+	hotkeysCfg      *ui.Signal[core.HotkeyConfig]
+	playSnap        *ui.Signal[core.PlaySnapshot]
+	auditionID      *ui.Signal[string]
+	auditionElapsed *ui.Signal[float64]
+	auditionTotal   *ui.Signal[float64]
+	pasteText       *ui.Signal[string]
+	pasteErr        *ui.Signal[string]
+	diagReport      *ui.Signal[core.DiagReport]
+	selftestLog     *ui.Signal[string]
+	selftestBusy    *ui.Signal[bool]
+	settingsErr     *ui.Signal[string]
 
 	startupNotice string
 }
@@ -78,7 +90,15 @@ type App struct {
 func New(store *core.LibraryStore, startupWarning string) *App {
 	st := store.Settings
 	initSel := ""
-	if len(store.Songs) > 0 {
+	if st.LastSongID != "" {
+		for _, sng := range store.Songs {
+			if sng.ID == st.LastSongID {
+				initSel = sng.ID
+				break
+			}
+		}
+	}
+	if initSel == "" && len(store.Songs) > 0 {
 		initSel = store.Songs[0].ID
 	}
 	accent := st.AccentPreset
@@ -91,37 +111,43 @@ func New(store *core.LibraryStore, startupWarning string) *App {
 	}
 
 	return &App{
-		Store:         store,
-		Player:        core.NewHarmonicaPlayer(),
-		Audition:      core.NewPianoAudition(),
-		Hotkeys:       core.NewGlobalHotkeyPoller(),
-		activeTab:     ui.NewSignal(TabLibrary),
-		filterKind:    ui.NewSignal(FilterAll),
-		cmdOpen:       ui.NewSignal(false),
-		cmdQuery:      ui.NewSignal(""),
-		songs:         ui.NewSignalFunc(append([]core.Song(nil), store.Songs...), nil),
-		selectedID:    ui.NewSignal(initSel),
-		searchQuery:   ui.NewSignal(""),
-		darkTheme:     ui.NewSignal(st.DarkTheme),
-		accentPreset:  ui.NewSignal(accent),
-		uiScale:       ui.NewSignal(scale),
-		speed:         ui.NewSignal(st.Speed),
-		transposeStr:  ui.NewSignal(transposeToKey(st.Transpose)),
-		halfStep:      ui.NewSignal(st.HalfStep),
-		loop:          ui.NewSignal(st.Loop),
-		countdownSec:  ui.NewSignal(st.CountdownSec),
-		dryRun:        ui.NewSignal(st.DryRun),
-		windowFilter:  ui.NewSignal(st.WindowFilter),
-		hotkeysCfg:    ui.NewSignal(st.Hotkeys),
-		playSnap:      ui.NewSignal(core.PlaySnapshot{State: core.StateIdle, StatusMessage: "就绪 · 切入游戏即可演奏"}),
-		auditionID:    ui.NewSignal(""),
-		pasteText:     ui.NewSignal(""),
-		pasteErr:      ui.NewSignal(""),
-		diagReport:    ui.NewSignal(core.RunDiagnostics()),
-		selftestLog:   ui.NewSignal("点击上方「运行环回自检」验证 SendInput → GetAsyncKeyState 链路。"),
-		selftestBusy:  ui.NewSignal(false),
-		settingsErr:   ui.NewSignal(""),
-		startupNotice: startupWarning,
+		Store:           store,
+		Player:          core.NewHarmonicaPlayer(),
+		Audition:        core.NewPianoAudition(),
+		Hotkeys:         core.NewGlobalHotkeyPoller(),
+		activeTab:       ui.NewSignal(TabLibrary),
+		filterKind:      ui.NewSignal(FilterAll),
+		cmdOpen:         ui.NewSignal(false),
+		cmdQuery:        ui.NewSignal(""),
+		renameOpen:      ui.NewSignal(false),
+		renameID:        ui.NewSignal(""),
+		renameDraft:     ui.NewSignal(""),
+		fileDragOver:    ui.NewSignal(false),
+		midiInspect:     ui.NewSignal[*core.MidiInspectResult](nil),
+		songs:           ui.NewSignalFunc(append([]core.Song(nil), store.Songs...), nil),
+		selectedID:      ui.NewSignal(initSel),
+		darkTheme:       ui.NewSignal(st.DarkTheme),
+		accentPreset:    ui.NewSignal(accent),
+		uiScale:         ui.NewSignal(scale),
+		speed:           ui.NewSignal(st.Speed),
+		transposeStr:    ui.NewSignal(transposeToKey(st.Transpose)),
+		halfStep:        ui.NewSignal(st.HalfStep),
+		loop:            ui.NewSignal(st.Loop),
+		countdownSec:    ui.NewSignal(st.CountdownSec),
+		dryRun:          ui.NewSignal(st.DryRun),
+		windowFilter:    ui.NewSignal(st.WindowFilter),
+		hotkeysCfg:      ui.NewSignal(st.Hotkeys),
+		playSnap:        ui.NewSignal(core.PlaySnapshot{State: core.StateIdle, StatusMessage: "就绪 · 切入游戏即可演奏"}),
+		auditionID:      ui.NewSignal(""),
+		auditionElapsed: ui.NewSignal(0.0),
+		auditionTotal:   ui.NewSignal(0.0),
+		pasteText:       ui.NewSignal(""),
+		pasteErr:        ui.NewSignal(""),
+		diagReport:      ui.NewSignal(core.RunDiagnostics()),
+		selftestLog:     ui.NewSignal("点击上方「运行环回自检」验证 SendInput → GetAsyncKeyState 链路。"),
+		selftestBusy:    ui.NewSignal(false),
+		settingsErr:     ui.NewSignal(""),
+		startupNotice:   startupWarning,
 	}
 }
 
@@ -151,48 +177,50 @@ func (a *App) rowIndicatorTop() s.Length {
 }
 
 func transposeToKey(t int) string {
-	switch t {
-	case 2:
-		return "+2"
-	case -2:
-		return "-2"
-	case 5:
-		return "+5"
-	case -5:
-		return "-5"
-	default:
+	if t < -6 {
+		t = -6
+	}
+	if t > 6 {
+		t = 6
+	}
+	if t == 0 {
 		return "0"
 	}
+	if t > 0 {
+		return fmt.Sprintf("+%d", t)
+	}
+	return fmt.Sprintf("%d", t)
 }
 
 func keyToTranspose(k string) int {
-	switch k {
-	case "+2":
-		return 2
-	case "-2":
-		return -2
-	case "+5":
-		return 5
-	case "-5":
-		return -5
-	default:
+	if k == "auto" || k == "" || k == "0" {
 		return 0
 	}
+	v, err := strconv.Atoi(strings.TrimPrefix(k, "+"))
+	if err != nil {
+		return 0
+	}
+	if v < -6 {
+		v = -6
+	}
+	if v > 6 {
+		v = 6
+	}
+	return v
 }
 
 func transposeLabel(k string) string {
-	switch k {
-	case "+2":
-		return "移调 +2"
-	case "-2":
-		return "移调 -2"
-	case "+5":
-		return "移调 +5"
-	case "-5":
-		return "移调 -5"
-	default:
+	if k == "auto" {
+		return "推荐移调"
+	}
+	v := keyToTranspose(k)
+	if v == 0 {
 		return "原调"
 	}
+	if v > 0 {
+		return fmt.Sprintf("移调 +%d", v)
+	}
+	return fmt.Sprintf("移调 %d", v)
 }
 
 func transposeShort(t int) string {
@@ -238,6 +266,7 @@ func (a *App) persistSettings() {
 		DarkTheme:    a.darkTheme.Peek(),
 		AccentPreset: a.accentPreset.Peek(),
 		UIScale:      a.uiScale.Peek(),
+		LastSongID:   a.selectedID.Peek(),
 		Speed:        a.speed.Peek(),
 		Transpose:    keyToTranspose(a.transposeStr.Peek()),
 		HalfStep:     a.halfStep.Peek(),
@@ -285,6 +314,22 @@ func (a *App) setUIScale(scale float64) {
 	a.uiScale.Set(scale)
 	a.applyThemes()
 	a.persistSettings()
+}
+
+func (a *App) applyRecommendedTranspose(song core.Song) {
+	bestTr, plan, ok := core.RecommendTranspose(song, a.halfStep.Peek())
+	if !ok {
+		a.toast("无法为当前曲目计算推荐移调")
+		return
+	}
+	a.transposeStr.Set(transposeToKey(bestTr))
+	mods := plan.LowCount + plan.SharpCount + plan.HighCount
+	if mods == 0 {
+		a.toast(fmt.Sprintf("已切换至「%s」：纯键盘零变调键", transposeShort(bestTr)))
+	} else {
+		a.toast(fmt.Sprintf("已切换至「%s」：仅需 %d 次鼠标变调（左 %d / 中 %d / 右 %d）",
+			transposeShort(bestTr), mods, plan.LowCount, plan.SharpCount, plan.HighCount))
+	}
 }
 
 func (a *App) adjustSpeed(delta float64) {
@@ -376,6 +421,8 @@ func (a *App) stopAudition() {
 	if a.auditionID.Peek() != "" || a.Audition.IsPlaying() {
 		a.Audition.Stop()
 		a.auditionID.Set("")
+		a.auditionElapsed.Set(0)
+		a.auditionTotal.Set(0)
 	}
 }
 
@@ -392,18 +439,42 @@ func (a *App) toggleAuditionSong(song core.Song) {
 		a.toast(plan.Error)
 		return
 	}
+	spd := a.speed.Peek()
+	if spd <= 0 {
+		spd = 0.75
+	}
 	a.selectedID.Set(song.ID)
 	a.auditionID.Set(song.ID)
+	a.auditionElapsed.Set(0)
+	a.auditionTotal.Set(plan.TotalDurationSec / spd)
+
 	c := a.ctx
-	a.Audition.Start(plan.Notes, plan.TotalDurationSec, a.speed.Peek(), func() {
-		if c != nil {
-			c.Post(func() {
-				if a.auditionID.Peek() == song.ID {
-					a.auditionID.Set("")
-				}
-			})
-		}
-	})
+	a.Audition.Start(
+		plan.Notes,
+		plan.TotalDurationSec,
+		spd,
+		func(el, tot float64) {
+			if c != nil {
+				c.Post(func() {
+					if a.auditionID.Peek() == song.ID {
+						a.auditionElapsed.Set(el)
+						a.auditionTotal.Set(tot)
+					}
+				})
+			}
+		},
+		func() {
+			if c != nil {
+				c.Post(func() {
+					if a.auditionID.Peek() == song.ID {
+						a.auditionID.Set("")
+						a.auditionElapsed.Set(0)
+						a.auditionTotal.Set(0)
+					}
+				})
+			}
+		},
+	)
 }
 
 func (a *App) stepSong(delta int) {
@@ -424,14 +495,67 @@ func (a *App) stepSong(delta int) {
 	a.selectedID.Set(list[nextIdx].ID)
 }
 
-func (a *App) importFilesDialog() {
+func (a *App) handleDroppedOrPickedPaths(paths []string, allowTrackPicker bool) {
+	if len(paths) == 0 {
+		return
+	}
+	// If user explicitly picked a single multi-track MIDI from Import view, show Track Picker!
+	if allowTrackPicker && len(paths) == 1 {
+		ext := strings.ToLower(filepath.Ext(paths[0]))
+		if ext == ".mid" || ext == ".midi" {
+			insp := core.InspectMidiFile(paths[0])
+			if insp.OK && len(insp.Tracks) > 1 {
+				inspCopy := insp
+				a.midiInspect.Set(&inspCopy)
+				a.activeTab.Set(TabImport)
+				a.toast(fmt.Sprintf("检测到 %d 条音轨，可直接导入推荐轨或手动选择", len(insp.Tracks)))
+				return
+			}
+		}
+	}
+
+	totalAdded := 0
+	lastID := ""
+	var lastMsg string
+	for _, p := range paths {
+		ext := strings.ToLower(filepath.Ext(p))
+		if ext != ".mid" && ext != ".midi" && ext != ".txt" && ext != ".json" {
+			lastMsg = "不支持的文件格式：" + filepath.Base(p)
+			continue
+		}
+		out := a.Store.ImportFile(p)
+		if out.OK {
+			totalAdded += out.ImportedCount
+			lastID = out.LastSongID
+			lastMsg = out.Message
+		} else {
+			lastMsg = out.Message
+		}
+	}
+	if totalAdded > 0 {
+		a.songs.Set(append([]core.Song(nil), a.Store.Songs...))
+		if lastID != "" {
+			a.selectedID.Set(lastID)
+		}
+		a.activeTab.Set(TabLibrary)
+		if len(paths) > 1 {
+			a.toast(fmt.Sprintf("已成功导入 %d 首曲目", totalAdded))
+		} else {
+			a.toast(lastMsg)
+		}
+	} else if lastMsg != "" {
+		a.toast(lastMsg)
+	}
+}
+
+func (a *App) importFilesDialog(allowTrackPicker bool) {
 	win := a.win
 	c := a.ctx
 	go func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 			Parent:   win,
 			Title:    "导入 MIDI / 简谱曲谱",
-			Multiple: true,
+			Multiple: !allowTrackPicker,
 			Filters: []mygo.FileFilter{
 				{Name: "支持的曲谱文件 (*.mid, *.midi, *.txt, *.json)", Extensions: []string{"mid", "midi", "txt", "json"}},
 				{Name: "MIDI 文件 (*.mid, *.midi)", Extensions: []string{"mid", "midi"}},
@@ -441,38 +565,38 @@ func (a *App) importFilesDialog() {
 		if err != nil || len(paths) == 0 {
 			return
 		}
-		totalAdded := 0
-		lastID := ""
-		var lastMsg string
-		for _, p := range paths {
-			out := a.Store.ImportFile(p)
-			if out.OK {
-				totalAdded += out.ImportedCount
-				lastID = out.LastSongID
-				lastMsg = out.Message
-			} else {
-				lastMsg = out.Message
-			}
-		}
 		if c != nil {
 			c.Post(func() {
-				if totalAdded > 0 {
-					a.songs.Set(append([]core.Song(nil), a.Store.Songs...))
-					if lastID != "" {
-						a.selectedID.Set(lastID)
-					}
-					a.activeTab.Set(TabLibrary)
-					if len(paths) > 1 {
-						a.toast(fmt.Sprintf("已成功导入 %d 首曲目", totalAdded))
-					} else {
-						a.toast(lastMsg)
-					}
-				} else if lastMsg != "" {
-					a.toast(lastMsg)
-				}
+				a.handleDroppedOrPickedPaths(paths, allowTrackPicker)
 			})
 		}
 	}()
+}
+
+func (a *App) openRenameDialog(song core.Song) {
+	a.renameID.Set(song.ID)
+	a.renameDraft.Set(song.Title)
+	a.renameOpen.Set(true)
+}
+
+func (a *App) deleteSongByID(song core.Song) {
+	if a.auditionID.Peek() == song.ID {
+		a.stopAudition()
+	}
+	if a.playSnap.Peek().SongID == song.ID {
+		a.Player.Stop(false, "曲目已移除")
+	}
+	if a.Store.DeleteSong(song.ID) {
+		a.songs.Set(append([]core.Song(nil), a.Store.Songs...))
+		if a.selectedID.Peek() == song.ID {
+			if len(a.Store.Songs) > 0 {
+				a.selectedID.Set(a.Store.Songs[0].ID)
+			} else {
+				a.selectedID.Set("")
+			}
+		}
+		a.toast(fmt.Sprintf("已删除「%s」", song.Title))
+	}
 }
 
 func (a *App) refreshSongsFolder() {
@@ -548,10 +672,22 @@ func (a *App) View() {
 		c.After(350*time.Millisecond, func() { c.Toast(notice) })
 	}
 
+	// Watch settings & persist automatically (including LastSongID & "auto" recommend transpose)
 	ui.Watch(a.speed.Get, func(_, _ float64) { a.persistSettings() })
-	ui.Watch(a.transposeStr.Get, func(_, _ string) { a.persistSettings() })
+	ui.Watch(a.selectedID.Get, func(_, _ string) { a.persistSettings() })
 	ui.Watch(a.halfStep.Get, func(_, _ bool) { a.persistSettings() })
 	ui.Watch(a.loop.Get, func(_, _ bool) { a.persistSettings() })
+	ui.Watch(a.transposeStr.Get, func(next, _ string) {
+		if next == "auto" {
+			if song, ok := a.selectedSongPeek(); ok {
+				a.applyRecommendedTranspose(song)
+			} else {
+				a.transposeStr.Set("0")
+			}
+			return
+		}
+		a.persistSettings()
+	})
 
 	activePlan := ui.NewMemoFunc(func() core.RenderResult {
 		song, ok := a.selectedSong()
@@ -561,53 +697,82 @@ func (a *App) View() {
 		return core.RenderSongPlan(song, keyToTranspose(a.transposeStr.Get()), a.halfStep.Get())
 	}, nil)
 
-	// 1. Outer Shell (#f3f3f5 light / #131315 dark)
-	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(colShell)).Children(func() {
-		// 2. Frameless 44px TitleBar with centered 32px Ctrl+K command trigger
-		a.buildTitleBar()
+	// 1. Outer Shell (#f3f3f5 light / #131315 dark) with global Drag-and-Drop import
+	ui.Column().
+		Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(colShell), s.Position(s.Relative)).
+		OnFileDragOver(a.fileDragOver.Set).
+		OnFileDrop(func(files []string) {
+			a.fileDragOver.Set(false)
+			a.handleDroppedOrPickedPaths(files, false)
+		}).
+		Children(func() {
+			// 2. Frameless 44px TitleBar with centered 32px Ctrl+K command trigger
+			a.buildTitleBar()
 
-		// 3. Body: 58px Left Rail + Rounded Inner Workspace Canvas
-		ui.Row().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Align(s.Stretch)).Children(func() {
-			a.buildNavRail()
+			// 3. Body: 58px Left Rail + Rounded Inner Workspace Canvas
+			ui.Row().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Align(s.Stretch)).Children(func() {
+				a.buildNavRail()
 
-			// 4. Rounded Inner Workspace Canvas (#ffffff / #212124, top-left radius 12px)
-			ui.Column().Style(
-				s.Grow(1),
-				s.Height(s.Fill),
-				s.MinWidth(0),
-				s.MinHeight(0),
-				s.Background(colWorkspace),
-				s.Radius(12, 0, 0, 0),
-				s.BorderWidth(1, 0, 0, 1),
-				s.BorderColor(colBorderLight),
-				s.Overflow(s.Clip),
-			).Children(func() {
-				// Dynamic Active Page View
-				ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
-					ui.DynamicOn(a.activeTab.Get, func(tab NavTab) {
-						switch tab {
-						case TabLibrary:
-							a.buildLibraryView(activePlan)
-						case TabImport:
-							a.buildImportView()
-						case TabDiag:
-							a.buildDiagView()
-						case TabResources:
-							a.buildResourcesView()
-						case TabSettings:
-							a.buildSettingsView()
-						}
+				// 4. Rounded Inner Workspace Canvas (#ffffff / #212124, top-left radius 12px)
+				ui.Column().Style(
+					s.Grow(1),
+					s.Height(s.Fill),
+					s.MinWidth(0),
+					s.MinHeight(0),
+					s.Background(colWorkspace),
+					s.Radius(12, 0, 0, 0),
+					s.BorderWidth(1, 0, 0, 1),
+					s.BorderColor(colBorderLight),
+					s.Overflow(s.Clip),
+					s.Position(s.Relative),
+				).Children(func() {
+					// Dynamic Active Page View
+					ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
+						ui.DynamicOn(a.activeTab.Get, func(tab NavTab) {
+							switch tab {
+							case TabLibrary:
+								a.buildLibraryView(activePlan)
+							case TabImport:
+								a.buildImportView()
+							case TabDiag:
+								a.buildDiagView()
+							case TabResources:
+								a.buildResourcesView()
+							case TabSettings:
+								a.buildSettingsView()
+							}
+						})
+					})
+
+					// Persistent Minimalist Player Dock (74px)
+					a.buildPlayerDock(activePlan)
+
+					// Subtle Kano File Drop Overlay while dragging files over window
+					ui.Show(a.fileDragOver, func() {
+						ui.Column().Style(
+							s.Position(s.Absolute),
+							s.Top(12), s.Right(12), s.Bottom(12), s.Left(12),
+							s.Radius(14),
+							s.Background(colWorkspace.Alpha(0.92)),
+							s.BorderWidth(2),
+							s.BorderStyle(s.Dashed),
+							s.BorderColor(s.Palette.Accent),
+							s.Align(s.Center),
+							s.Justify(s.Center),
+							s.Gap(8),
+						).PassThrough(true).Children(func() {
+							ui.Icon(svgNavImport).Style(s.Width(32), s.Height(32), s.TextColor(colTextBase))
+							ui.Text("松开鼠标即可导入曲谱").Style(s.Font(fontDisplaySerif), s.FontSize(a.fsTitle), s.FontWeight(s.Semibold), s.TextColor(colTextBase))
+							ui.Text("支持 .mid / .midi / .txt / .json，导入后自动分析最顺手调性").Style(s.FontSize(a.fsCaption), s.TextColor(colTextSec))
+						})
 					})
 				})
-
-				// Persistent Minimalist Player Dock (74px)
-				a.buildPlayerDock(activePlan)
 			})
 		})
-	})
 
-	// Ctrl+K Quick Command & Song Switcher Palette
+	// Modal overlays: Ctrl+K Command Palette & Minimal Song Rename Dialog
 	a.buildCommandPalette()
+	a.buildRenameDialog()
 }
 
 func (a *App) buildTitleBar() {
@@ -799,7 +964,6 @@ func (a *App) buildNavRail() {
 			s.Justify(s.Center),
 			s.Position(s.Relative),
 		).Children(func() {
-			// Signature 3px x 18px Kano vertical active pill anchored flush left (vertically centered in 44px slot)
 			ui.Show(func() bool { return isTab.Is(tab) }, func() {
 				ui.Box().Style(
 					s.Position(s.Absolute),
@@ -860,16 +1024,12 @@ func (a *App) buildLibraryView(activePlan *ui.Memo[core.RenderResult]) {
 
 	visibleRows := ui.NewMemoFunc(func() []songRow {
 		all := a.songs.Get()
-		q := strings.ToLower(strings.TrimSpace(a.searchQuery.Get()))
 		fk := a.filterKind.Get()
 		tr := keyToTranspose(a.transposeStr.Get())
 		hs := a.halfStep.Get()
 
 		var out []songRow
 		for _, sng := range all {
-			if q != "" && !strings.Contains(strings.ToLower(sng.Title), q) {
-				continue
-			}
 			plan := core.RenderSongPlan(sng, tr, hs)
 			hasMods := plan.LowCount > 0 || plan.SharpCount > 0 || plan.HighCount > 0
 			if fk == FilterKeyboardOnly && hasMods {
@@ -929,7 +1089,7 @@ func (a *App) buildLibraryView(activePlan *ui.Memo[core.RenderResult]) {
 					song, ok := a.selectedSong()
 					plan := activePlan.Get()
 					if !ok {
-						return "暂无曲目 · 点击右上角导入 MIDI 或简谱"
+						return "暂无曲目 · 拖拽 .mid / .txt 到窗口或点击右上角导入"
 					}
 					if !plan.OK {
 						return "简谱提示：" + plan.Error
@@ -1010,7 +1170,7 @@ func (a *App) buildLibraryView(activePlan *ui.Memo[core.RenderResult]) {
 						case core.StateCountdown:
 							return fmt.Sprintf("倒计时 %ds", a.playSnap.Get().CountdownLeft)
 						case core.StatePaused:
-							return fmt.Sprintf("已暂停 · %s 续播", hk.Resume)
+							return fmt.Sprintf("已设断点 · %s 续播", hk.Resume)
 						default:
 							if !hk.Enabled {
 								return "就绪 · 热键已关"
@@ -1036,9 +1196,9 @@ func (a *App) buildLibraryView(activePlan *ui.Memo[core.RenderResult]) {
 			})
 
 			ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-				ui.SelectNamed(a.transposeStr, []string{"0", "+2", "-2", "+5", "-5"}, transposeLabel).
+				ui.SelectNamed(a.transposeStr, transposeKeys, transposeLabel).
 					Label("调性移调").
-					Style(s.Width(104), s.Height(kanoControlSM), s.FontSize(a.fsControl), s.FontWeight(s.Medium))
+					Style(s.Width(112), s.Height(kanoControlSM), s.FontSize(a.fsControl), s.FontWeight(s.Medium))
 
 				halfPillBase := s.Of(
 					s.Height(kanoControlSM),
@@ -1098,11 +1258,11 @@ func (a *App) buildLibraryView(activePlan *ui.Memo[core.RenderResult]) {
 						s.FontWeight(s.Medium),
 						animMicro,
 					).
-					OnClick(a.importFilesDialog)
+					OnClick(func() { a.importFilesDialog(false) })
 			})
 		})
 
-		// 3. Main Minimalist Track Container Card (14px radius, 45px calibrated rows)
+		// 3. Main Minimalist Track Container Card (14px radius, 45px calibrated rows, right-click menu + double-click audition)
 		ui.Column().Style(
 			s.Width(s.Fill),
 			s.Grow(1),
@@ -1132,12 +1292,12 @@ func (a *App) buildLibraryView(activePlan *ui.Memo[core.RenderResult]) {
 				ui.Text("试听").Style(hdr, s.Width(48), s.TextAlign(s.Center))
 			})
 
-			// Scrollable rows (45px base height, scaled with uiScale)
+			// Scrollable rows
 			ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
 				ui.Show(func() bool { return len(visibleRows.Get()) == 0 }, func() {
 					ui.Column().Style(s.Width(s.Fill), s.Padding(44, 16), s.Align(s.Center), s.Gap(6)).Children(func() {
 						ui.Text("当前筛选下暂无曲目").Style(s.FontSize(a.fsBody), s.FontWeight(s.Medium), s.TextColor(colTextSec))
-						ui.Text("切换上方筛选条件，或按 Ctrl+K 搜索全部曲库。").Style(s.FontSize(a.fsCaption), s.TextColor(colTextMuted))
+						ui.Text("切换上方筛选条件，拖拽 .mid/.txt 到窗口，或按 Ctrl+K 搜索。").Style(s.FontSize(a.fsCaption), s.TextColor(colTextMuted))
 					})
 				}, func() {
 					ui.For(visibleRows, func(r songRow) string { return r.song.ID }, func(r songRow) {
@@ -1165,8 +1325,38 @@ func (a *App) buildLibraryView(activePlan *ui.Memo[core.RenderResult]) {
 						ui.Row().
 							Style(rowPlain, s.When(func() bool { return isSelected.Is(song.ID) }, rowSel)).
 							OnClick(func() { a.selectedID.Set(song.ID) }).
+							OnPointer(func(ev ui.PointerEvent) {
+								if ev.Kind == ui.PointerPress && ev.Button == 0 && ev.Clicks == 2 {
+									a.toggleAuditionSong(song)
+								}
+							}).
+							ContextMenu(func(m *ui.Menu) {
+								audLabel := "钢琴试听"
+								if a.auditionID.Peek() == song.ID {
+									audLabel = "停止试听"
+								}
+								m.Item(audLabel).OnClick(func() { a.toggleAuditionSong(song) })
+								m.Item("推荐最顺手移调").OnClick(func() {
+									a.selectedID.Set(song.ID)
+									a.applyRecommendedTranspose(song)
+								})
+								m.Separator()
+								m.Item("重命名曲目…").OnClick(func() { a.openRenameDialog(song) })
+								m.Item("复制简谱到剪贴板").OnClick(func() {
+									if a.ctx != nil {
+										a.ctx.WriteClipboard(song.Score)
+										a.toast("已复制「" + song.Title + "」简谱")
+									}
+								})
+								if song.SourcePath != "" {
+									m.Item("在资源管理器中显示").OnClick(func() {
+										_ = mygo.Shell.RevealItem(song.SourcePath)
+									})
+								}
+								m.Separator()
+								m.Item("删除曲目").Danger().OnClick(func() { a.deleteSongByID(song) })
+							}).
 							Children(func() {
-								// Clean 3px left selection pill vertically centered inside row
 								ui.Show(func() bool { return isSelected.Is(song.ID) }, func() {
 									ui.Box().Style(
 										s.Position(s.Absolute),
@@ -1179,7 +1369,6 @@ func (a *App) buildLibraryView(activePlan *ui.Memo[core.RenderResult]) {
 									)
 								})
 
-								// Track number (Cascadia Mono >= 12.5)
 								ui.Text(fmt.Sprintf("%02d", r.idx+1)).Style(
 									s.Width(38),
 									s.Font(fontMono),
@@ -1189,7 +1378,6 @@ func (a *App) buildLibraryView(activePlan *ui.Memo[core.RenderResult]) {
 									s.When(func() bool { return isSelected.Is(song.ID) }, s.TextColor(colTextBase), s.FontWeight(s.Semibold)),
 								)
 
-								// Song title (14.5 Medium -> Semibold when selected)
 								ui.Text(song.Title).Style(
 									s.Grow(1),
 									s.MinWidth(0),
@@ -1201,7 +1389,6 @@ func (a *App) buildLibraryView(activePlan *ui.Memo[core.RenderResult]) {
 									s.When(func() bool { return isSelected.Is(song.ID) }, s.FontWeight(s.Semibold)),
 								)
 
-								// Key & BPM (Cascadia Mono >= 12.5)
 								ui.Text(fmt.Sprintf("%s%d · %d", song.Tonic, song.Octave, song.BPM)).Style(
 									s.Width(108),
 									s.Font(fontMono),
@@ -1210,7 +1397,6 @@ func (a *App) buildLibraryView(activePlan *ui.Memo[core.RenderResult]) {
 									s.NoWrap(true),
 								)
 
-								// Subtle minimal modifier pills (>= 12.5 Medium)
 								ui.Row().Style(s.Width(148), s.Gap(5), s.Align(s.Center)).Children(func() {
 									tag := s.Of(s.FontSize(a.fsCaption), s.FontWeight(s.Medium), s.Padding(2, 7), s.Radius(5), s.NoWrap(true))
 									if !plan.OK {
@@ -1230,7 +1416,6 @@ func (a *App) buildLibraryView(activePlan *ui.Memo[core.RenderResult]) {
 									}
 								})
 
-								// Tabular duration (Cascadia Mono >= 12.5)
 								ui.Text(func() string {
 									if !plan.OK {
 										return "--:--"
@@ -1249,7 +1434,6 @@ func (a *App) buildLibraryView(activePlan *ui.Memo[core.RenderResult]) {
 									s.TextAlign(s.End),
 								)
 
-								// Single audition speaker icon button
 								ui.Row().Style(s.Width(48), s.Justify(s.Center), s.Align(s.Center)).Children(func() {
 									audBase := s.Of(
 										s.Width(30), s.Height(30), s.Radius(8), s.Padding(0),
@@ -1264,7 +1448,7 @@ func (a *App) buildLibraryView(activePlan *ui.Memo[core.RenderResult]) {
 									)
 									ui.ButtonBase().
 										Label("钢琴试听").
-										Tooltip("原声大钢琴试听").
+										Tooltip("原声大钢琴试听（双击曲目行也可快速试听）").
 										Style(audBase, s.When(func() bool { return isAuditioning.Is(song.ID) }, audOn)).
 										OnClick(func() { a.toggleAuditionSong(song) }).
 										Children(func() {
@@ -1277,9 +1461,9 @@ func (a *App) buildLibraryView(activePlan *ui.Memo[core.RenderResult]) {
 			})
 		})
 
-		// 4. Kano Signature 3-Column Horizontal Utility Cards (generous breathing room)
+		// 4. Kano Signature 3-Column Horizontal Utility Cards
 		ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.NoShrink(true)).Children(func() {
-			a.kanoActionCard(svgKeyboard, "口琴键位", "Z X C V B N M , · 左降 中# 右升", func() {
+			a.kanoActionCard(svgKeyboard, "口琴键位", "Z X C V B N M , · 右键曲目可管理", func() {
 				a.activeTab.Set(TabResources)
 			})
 			a.kanoActionCardDynamic(svgCommand, "全局热键", func() string {
@@ -1291,7 +1475,7 @@ func (a *App) buildLibraryView(activePlan *ui.Memo[core.RenderResult]) {
 			}, func() {
 				a.activeTab.Set(TabSettings)
 			})
-			a.kanoActionCard(svgFolder, "便携曲谱目录", "打开 data\\songs\\ 放入 .mid / .txt", a.openSongsFolder)
+			a.kanoActionCard(svgFolder, "便携曲谱目录", "支持直接拖拽 .mid / .txt 到窗口导入", a.openSongsFolder)
 		})
 	})
 }
@@ -1339,20 +1523,94 @@ func (a *App) buildImportView() {
 		s.Width(s.Fill),
 		s.Height(s.Fill),
 		s.Padding(22, 26, 18, 26),
-		s.Gap(16),
+		s.Gap(14),
 		animViewEnter,
 	).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(10)).Children(func() {
 			ui.Column().Style(s.Gap(5)).Children(func() {
 				ui.Text("导入与简谱工作台").Style(
 					s.Font(fontDisplaySerif), s.FontSize(a.fsHero), s.FontWeight(s.Semibold),
 					s.LetterSpacing(-0.4), s.TextColor(colTextBase),
 				)
-				ui.Text("支持标准 MIDI (.mid / .midi) 自动提取旋律、数字简谱文本及 JSON 曲库。").Style(s.FontSize(a.fsCaption), s.TextColor(colTextSec))
+				ui.Text("支持多音轨 MIDI 智能选轨与自动调性优化、直接拖拽导入、简谱文本及 JSON。").Style(s.FontSize(a.fsCaption), s.TextColor(colTextSec))
 			})
-			ui.PrimaryButton("选择本地文件…").Style(
-				s.Height(kanoControlSM), s.Padding(0, 16), s.Radius(8), s.FontSize(a.fsControl), s.FontWeight(s.Medium),
-			).OnClick(a.importFilesDialog)
+			ui.Row().Style(s.Gap(8)).Children(func() {
+				ui.Button("挑选多音轨 MIDI…").Style(
+					s.Height(kanoControlSM), s.Padding(0, 14), s.Radius(8), s.FontSize(a.fsControl), s.FontWeight(s.Medium),
+				).OnClick(func() { a.importFilesDialog(true) })
+				ui.PrimaryButton("选择本地文件…").Style(
+					s.Height(kanoControlSM), s.Padding(0, 16), s.Radius(8), s.FontSize(a.fsControl), s.FontWeight(s.Medium),
+				).OnClick(func() { a.importFilesDialog(false) })
+			})
+		})
+
+		// Multi-track MIDI selector card (appears automatically when inspecting a multi-track .mid)
+		ui.Dynamic(func() {
+			insp := a.midiInspect.Get()
+			if insp == nil || !insp.OK {
+				return
+			}
+			ui.Column().Style(
+				s.Width(s.Fill),
+				s.Padding(14, 16),
+				s.Gap(10),
+				s.Radius(14),
+				s.Background(colSubtle),
+				s.BorderWidth(1),
+				s.BorderColor(colBorder),
+			).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+					ui.Column().Style(s.Gap(2)).Children(func() {
+						ui.Text(fmt.Sprintf("多音轨 MIDI 选轨：%s", insp.Title)).Style(s.FontSize(a.fsBody), s.FontWeight(s.Semibold), s.TextColor(colTextBase))
+						ui.Text(fmt.Sprintf("自动推荐：音轨 #%d（%s）· 点击任意音轨即可按最优调性导入", insp.AutoTrack, insp.AutoReason)).Style(s.FontSize(a.fsCaption), s.TextColor(colTextSec))
+					})
+					ui.Button("收起").Style(s.Height(kanoControlXS), s.FontSize(a.fsCaption)).OnClick(func() { a.midiInspect.Set(nil) })
+				})
+
+				ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(150)).Children(func() {
+					ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+						for _, tr := range insp.Tracks {
+							tr := tr
+							if tr.NoteCount == 0 {
+								continue
+							}
+							name := tr.Name
+							if name == "" {
+								name = fmt.Sprintf("音轨 %d", tr.Index)
+							}
+							ui.Row().Style(
+								s.Width(s.Fill), s.Padding(8, 12), s.Radius(9),
+								s.Align(s.Center), s.Justify(s.SpaceBetween),
+								s.Background(colWorkspace), s.BorderWidth(1), s.BorderColor(colBorderLight),
+								s.Cursor(s.CursorPointer), s.Hover(s.BorderColor(colBorderHover)),
+								animMicro,
+							).OnClick(func() {
+								out := a.Store.ImportMidiTrack(insp.Path, tr.Index)
+								if out.OK {
+									a.songs.Set(append([]core.Song(nil), a.Store.Songs...))
+									if out.LastSongID != "" {
+										a.selectedID.Set(out.LastSongID)
+									}
+									a.midiInspect.Set(nil)
+									a.activeTab.Set(TabLibrary)
+								}
+								a.toast(out.Message)
+							}).Children(func() {
+								ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+									ui.Text(fmt.Sprintf("#%d", tr.Index)).Style(s.Font(fontMono), s.FontSize(a.fsCaption), s.TextColor(colTextMuted))
+									ui.Text(name).Style(s.FontSize(a.fsControl), s.FontWeight(s.Medium), s.TextColor(colTextBase))
+									if tr.Recommended {
+										ui.Text("推荐").Style(s.FontSize(a.fsCaption), s.FontWeight(s.Medium), s.Padding(1, 7), s.Radius(999), s.Background(colTagHighBg), s.TextColor(colTagHighFg))
+									}
+								})
+								ui.Text(fmt.Sprintf("%d 音符 · %s–%s", tr.NoteCount, core.MidiPitchName(tr.PitchMin), core.MidiPitchName(tr.PitchMax))).Style(
+									s.Font(fontMono), s.FontSize(a.fsCaption), s.TextColor(colTextSec),
+								)
+							})
+						}
+					})
+				})
+			})
 		})
 
 		ui.Row().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
@@ -1388,9 +1646,9 @@ func (a *App) buildImportView() {
 			})
 
 			ui.TextArea(a.pasteText).
-				Placeholder("// 曲名 · 110 BPM\n1 1 5 5 | 6 6 5:2 | 4 4 3 3 | 2 2 1:2\n支持 _1(低八度) ^1(高八度) #4(升半音) 0(休止) :0.5/:1/2(拍数)，或直接粘贴 JSON。").
+				Placeholder("// 曲名 · 110 BPM\n1 1 5 5 | 6 6 5:2 | 4 4 3 3 | 2 2 1:2\n支持 _1(低八度) ^1(高八度) #4(升半音) 0(休止) :0.5/:1/3(拍数)，或直接粘贴 JSON。").
 				Label("简谱编辑区").
-				Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(120), s.Font(fontMono), s.FontSize(a.fsControl))
+				Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(110), s.Font(fontMono), s.FontSize(a.fsControl))
 
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 				ui.Text(a.pasteErr).Style(s.FontSize(a.fsCaption), s.TextColor(colDotDanger))
@@ -1474,7 +1732,7 @@ func (a *App) buildDiagView() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 				ui.Column().Style(s.Gap(3)).Children(func() {
 					ui.Text("SendInput 环回自检").Style(s.FontSize(a.fsBody), s.FontWeight(s.Semibold), s.TextColor(colTextBase))
-					ui.Text("将创建临时透明接收窗口验证 Z 与 , 的按下/释放回环，确保零按键残留。").Style(s.FontSize(a.fsCaption), s.TextColor(colTextMuted))
+					ui.Text("验证鼠标提前 8/12ms、同键防吞 30ms 与 Z / , 的按下释放零残留回环。").Style(s.FontSize(a.fsCaption), s.TextColor(colTextMuted))
 				})
 				ui.PrimaryButton(func() string {
 					if a.selftestBusy.Get() {
@@ -1542,7 +1800,6 @@ func (a *App) buildResourcesView() {
 			ui.Text("点击下方卡片将调用系统默认浏览器访问，本程序自身保持纯本地运行，零后台联网。").Style(s.FontSize(a.fsCaption), s.TextColor(colTextSec))
 		})
 
-		// Card 1: Official MidiShow #33AAE5 SVG Showcase
 		ui.Row().Style(resCard).OnClick(func() {
 			_ = mygo.Shell.OpenExternal(urlMidiShow)
 		}).Children(func() {
@@ -1560,7 +1817,7 @@ func (a *App) buildResourcesView() {
 					ui.Text("MidiShow 曲谱站").Style(s.FontSize(a.fsBody), s.FontWeight(s.Semibold), s.TextColor(colTextBase))
 					ui.Text("海量 MIDI").Style(s.FontSize(a.fsCaption), s.FontWeight(s.Medium), s.Padding(2, 8), s.Radius(999), s.Background(colSubtle), s.TextColor(colTextSec))
 				})
-				ui.Text("查找流行、游戏、动漫与纯音乐 MIDI 乐谱素材，下载后放入 data\\songs\\ 即可自动入库。").Style(s.FontSize(a.fsCaption), s.TextColor(colTextSec))
+				ui.Text("查找流行、游戏、动漫与纯音乐 MIDI 乐谱素材，下载后直接拖入窗口即可自动分析调性入库。").Style(s.FontSize(a.fsCaption), s.TextColor(colTextSec))
 				ui.Text(urlMidiShow).Style(s.Font(fontMono), s.FontSize(a.fsCaption), s.TextColor(colTextMuted))
 			})
 
@@ -1574,7 +1831,6 @@ func (a *App) buildResourcesView() {
 			})
 		})
 
-		// Card 2: GitHub Open-Source Repo Showcase
 		ui.Row().Style(resCard).OnClick(func() {
 			_ = mygo.Shell.OpenExternal(urlGitHub)
 		}).Children(func() {
@@ -1606,7 +1862,6 @@ func (a *App) buildResourcesView() {
 			})
 		})
 
-		// Minimalist Harmonica Keymap & Jianpu Reference Card
 		ui.Column().Style(
 			s.Width(s.Fill),
 			s.Padding(16, 18),
@@ -1624,7 +1879,7 @@ func (a *App) buildResourcesView() {
 				})
 				ui.Column().Style(s.Grow(1), s.Gap(5)).Children(func() {
 					ui.Text("简谱修饰符    →  _低八度  ^高八度  #升半音  0休止").Style(s.Font(fontMono), s.FontSize(a.fsCaption), s.TextColor(colTextSec))
-					ui.Text("拍数后缀      →  :2 两拍  :0.5 / :1/2 半拍  | 小节线").Style(s.Font(fontMono), s.FontSize(a.fsCaption), s.TextColor(colTextSec))
+					ui.Text("拍数后缀      →  :2 两拍  :1/2 半拍  :1/3 三连音  | 小节线").Style(s.Font(fontMono), s.FontSize(a.fsCaption), s.TextColor(colTextSec))
 				})
 			})
 		})
@@ -1675,7 +1930,6 @@ func (a *App) buildSettingsView() {
 
 	ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Padding(22, 26, 24, 26), s.Gap(16), animViewEnter).Children(func() {
-			// Header
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 				ui.Column().Style(s.Gap(5)).Children(func() {
 					ui.Text("偏好设置").Style(
@@ -1710,7 +1964,6 @@ func (a *App) buildSettingsView() {
 				ui.Text(a.settingsErr).Style(s.FontSize(a.fsControl), s.TextColor(colDotDanger))
 			})
 
-			// Group 1: Appearance, Accent Swatches & Multi-DPI UI Scale Density
 			ui.Column().Style(sectionCard).Children(func() {
 				ui.Text("外观与清晰度").Style(s.FontSize(a.fsBody), s.FontWeight(s.Semibold), s.TextColor(colTextBase))
 
@@ -1763,7 +2016,6 @@ func (a *App) buildSettingsView() {
 
 				ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(colBorderLight))
 
-				// In-app UI Scale / Typography Density (90% / 100% / 110% / 125%)
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(12)).Children(func() {
 					ui.Column().Style(s.Gap(3)).Children(func() {
 						ui.Text("界面缩放 / 字号密度").Style(s.FontSize(a.fsBody), s.FontWeight(s.Medium), s.TextColor(colTextBase))
@@ -1797,7 +2049,6 @@ func (a *App) buildSettingsView() {
 				})
 			})
 
-			// Group 2: Global Hotkeys
 			ui.Column().Style(sectionCard).Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 					ui.Column().Style(s.Gap(3)).Children(func() {
@@ -1821,7 +2072,6 @@ func (a *App) buildSettingsView() {
 				})
 			})
 
-			// Group 3: Playback Guards & Safety
 			ui.Column().Style(sectionCard).Children(func() {
 				ui.Text("演奏守卫与安全").Style(s.FontSize(a.fsBody), s.FontWeight(s.Semibold), s.TextColor(colTextBase))
 
@@ -1845,7 +2095,6 @@ func (a *App) buildSettingsView() {
 				})
 			})
 
-			// Compliance & privacy statement (>= 12.5 DIP)
 			ui.Text("风险提示：自动按键和鼠标输入可能违反游戏规则并导致封禁，请自行承担风险，切勿在对局中使用。仅通过标准 SendInput 发键，不上传内容，也不读写游戏内存。").Style(
 				s.FontSize(a.fsCaption),
 				s.TextColor(colTextMuted),
@@ -1915,14 +2164,13 @@ func (a *App) buildPlayerDock(activePlan *ui.Memo[core.RenderResult]) {
 			})
 		})
 
-		// Center: Tactile Monochrome Transport + Hairline Progress Track
+		// Center: Tactile Monochrome Transport + Clickable Chorus-Breakpoint Scrubber
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(6)).Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
 				ui.ButtonBase().Label("上一首").Tooltip("上一首").Style(iconBtn).OnClick(func() { a.stepSong(-1) }).Children(func() {
 					ui.Icon(svgPrev).Style(s.Width(14), s.Height(14))
 				})
 
-				// High-contrast Kano ink CTA play pill
 				ui.PrimaryButton("").
 					Label("开始或暂停演奏").
 					Style(s.Height(kanoControlSM), s.Padding(0, 18), s.Radius(999), s.Gap(7), s.FontSize(a.fsControl), s.FontWeight(s.Medium), animMicro).
@@ -1960,7 +2208,6 @@ func (a *App) buildPlayerDock(activePlan *ui.Memo[core.RenderResult]) {
 						})
 					})
 
-				// Compact Stop button
 				ui.ButtonBase().
 					Label("停止演奏").
 					Tooltip("紧急停止 (F10)").
@@ -1989,9 +2236,12 @@ func (a *App) buildPlayerDock(activePlan *ui.Memo[core.RenderResult]) {
 					})
 			})
 
-			// Hairline progress bar with >= 12.5 mono timestamps
+			// Clickable scrubber synced with BOTH Grand Piano audition and playback breakpoint!
 			ui.Row().Style(s.Width(s.Fill), s.MaxWidth(440), s.Align(s.Center), s.Gap(10)).Children(func() {
 				ui.Text(func() string {
+					if a.auditionID.Get() != "" {
+						return core.FormatDurationMMSS(a.auditionElapsed.Get())
+					}
 					spd := a.speed.Get()
 					if spd <= 0 {
 						spd = 0.75
@@ -1999,22 +2249,84 @@ func (a *App) buildPlayerDock(activePlan *ui.Memo[core.RenderResult]) {
 					return core.FormatDurationMMSS(a.playSnap.Get().ElapsedSec / spd)
 				}).Style(s.Font(fontMono), s.FontSize(a.fsCaption), s.TextColor(colTextSec), s.Width(44), s.TextAlign(s.End))
 
-				ui.ProgressBar(func() float64 {
-					snap := a.playSnap.Get()
-					if snap.TotalSec <= 0 {
-						return 0
-					}
-					v := snap.ElapsedSec / snap.TotalSec
-					if v < 0 {
-						return 0
-					}
-					if v > 1 {
-						return 1
-					}
-					return v
-				}).Label("演奏进度").Style(s.Grow(1), s.Height(5), s.Radius(999), s.Background(colInset))
+				var scrubBox ui.Element
+				ui.Box().
+					Ref(&scrubBox).
+					Tooltip("点击进度条任意位置设定断点（可从副歌按 F2 开吹）").
+					Style(
+						s.Grow(1), s.Height(16), s.Align(s.Center), s.Justify(s.Center),
+						s.Position(s.Relative), s.Cursor(s.CursorPointer),
+					).
+					OnPointer(func(ev ui.PointerEvent) {
+						if ev.Kind != ui.PointerPress || ev.Button != 0 {
+							return
+						}
+						b := scrubBox.Bounds()
+						if b.W <= 0 {
+							return
+						}
+						frac := float64(ev.X) / float64(b.W)
+						if frac < 0 {
+							frac = 0
+						}
+						if frac > 1 {
+							frac = 1
+						}
+						song, ok := a.selectedSongPeek()
+						if !ok {
+							return
+						}
+						plan := core.RenderSongPlan(song, keyToTranspose(a.transposeStr.Peek()), a.halfStep.Peek())
+						if !plan.OK || plan.TotalDurationSec <= 0 {
+							return
+						}
+						a.stopAudition()
+						a.Player.SetBreakpoint(song.ID, frac*plan.TotalDurationSec, plan.TotalDurationSec, a.speed.Peek())
+					}).
+					Children(func() {
+						ui.ProgressBar(func() float64 {
+							if a.auditionID.Get() != "" {
+								tot := a.auditionTotal.Get()
+								if tot <= 0 {
+									return 0
+								}
+								return math.Min(1, math.Max(0, a.auditionElapsed.Get()/tot))
+							}
+							snap := a.playSnap.Get()
+							if snap.TotalSec <= 0 {
+								return 0
+							}
+							return math.Min(1, math.Max(0, snap.ElapsedSec/snap.TotalSec))
+						}).Label("演奏与试听进度").Style(s.Width(s.Fill), s.Height(5), s.Radius(999), s.Background(colInset))
+
+						// Amber breakpoint indicator marker when breakpoint is set on active song
+						ui.Show(func() bool {
+							snap := a.playSnap.Get()
+							return a.auditionID.Get() == "" && snap.HasBreakpoint && snap.TotalSec > 0 && snap.SongID == a.selectedID.Get()
+						}, func() {
+							ui.Box().Style(
+								s.Position(s.Absolute),
+								s.Top(3),
+								s.Left(func() s.Length {
+									snap := a.playSnap.Get()
+									pct := 0.0
+									if snap.TotalSec > 0 {
+										pct = math.Min(98, math.Max(0, (snap.BreakpointSec/snap.TotalSec)*100))
+									}
+									return s.Percent(float32(pct))
+								}),
+								s.Width(4),
+								s.Height(10),
+								s.Radius(2),
+								s.Background(colDotWarning),
+							).PassThrough(true)
+						})
+					})
 
 				ui.Text(func() string {
+					if a.auditionID.Get() != "" {
+						return core.FormatDurationMMSS(a.auditionTotal.Get())
+					}
 					plan := activePlan.Get()
 					spd := a.speed.Get()
 					if spd <= 0 {
@@ -2182,7 +2494,12 @@ func (a *App) buildCommandPalette() {
 					ui.Text(hint).Style(s.Font(fontMono), s.FontSize(a.fsCaption), s.TextColor(colTextMuted))
 				})
 			}
-			cmdRow(svgNavImport, "导入本地 MIDI / 简谱文件", "Import", a.importFilesDialog)
+			cmdRow(svgNavImport, "导入本地 MIDI / 简谱文件", "Import", func() { a.importFilesDialog(false) })
+			cmdRow(svgCommand, "为当前曲目推荐最顺手移调", "Auto-Key", func() {
+				if song, ok := a.selectedSongPeek(); ok {
+					a.applyRecommendedTranspose(song)
+				}
+			})
 			cmdRow(svgSun, "切换浅色 / 深色外观", "Theme", a.toggleTheme)
 			cmdRow(svgNavDiag, "前往环境诊断与环回自检", "Diag", func() {
 				a.diagReport.Set(core.RunDiagnostics())
@@ -2191,6 +2508,49 @@ func (a *App) buildCommandPalette() {
 			cmdRow(svgExtLink, "在浏览器中访问 MidiShow 曲谱站", "midishow.com", func() {
 				_ = mygo.Shell.OpenExternal(urlMidiShow)
 			})
+		})
+	})
+}
+
+func (a *App) buildRenameDialog() {
+	ui.Dialog(a.renameOpen, func(panel ui.Element) {
+		panel.Label("重命名曲目").Style(
+			s.Width(420),
+			s.Padding(18),
+			s.Radius(14),
+			s.Gap(12),
+			s.Background(colWorkspace),
+			s.BorderWidth(1),
+			s.BorderColor(colBorder),
+			animDialogEnter,
+		)
+
+		commit := func() {
+			id := a.renameID.Peek()
+			title := strings.TrimSpace(a.renameDraft.Peek())
+			if title == "" {
+				return
+			}
+			if a.Store.RenameSong(id, title) {
+				a.songs.Set(append([]core.Song(nil), a.Store.Songs...))
+				a.toast("已重命名为「" + title + "」")
+			}
+			a.renameOpen.Set(false)
+		}
+
+		ui.Text("重命名曲目").Style(s.FontSize(a.fsTitle), s.FontWeight(s.Semibold), s.TextColor(colTextBase))
+		ui.TextInput(a.renameDraft).
+			Placeholder("输入新的曲目名称…").
+			OnSubmit(commit).
+			Label("曲目名称").
+			Style(s.Width(s.Fill), s.Height(36), s.Radius(8), s.FontSize(a.fsControl)).
+			Focus()
+
+		ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8)).Children(func() {
+			ui.Button("取消").Style(s.Height(kanoControlSM), s.FontSize(a.fsControl)).OnClick(func() {
+				a.renameOpen.Set(false)
+			})
+			ui.PrimaryButton("保存名称").Style(s.Height(kanoControlSM), s.Padding(0, 16), s.FontSize(a.fsControl), s.FontWeight(s.Medium)).OnClick(commit)
 		})
 	})
 }

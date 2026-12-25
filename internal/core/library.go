@@ -202,6 +202,32 @@ func (l *LibraryStore) SaveLibrary() error {
 	return WriteFileAtomic(filepath.Join(l.DataDir, "library.json"), b)
 }
 
+func (l *LibraryStore) RenameSong(id, newTitle string) bool {
+	title := strings.TrimSpace(newTitle)
+	if title == "" {
+		return false
+	}
+	for i := range l.Songs {
+		if l.Songs[i].ID == id {
+			l.Songs[i].Title = title
+			_ = l.SaveLibrary()
+			return true
+		}
+	}
+	return false
+}
+
+func (l *LibraryStore) DeleteSong(id string) bool {
+	for i := range l.Songs {
+		if l.Songs[i].ID == id {
+			l.Songs = append(l.Songs[:i], l.Songs[i+1:]...)
+			_ = l.SaveLibrary()
+			return true
+		}
+	}
+	return false
+}
+
 func songFromMap(obj map[string]any, keyTitle string) (Song, bool) {
 	rawScore, _ := obj["score"].(string)
 	if strings.TrimSpace(rawScore) == "" {
@@ -364,22 +390,31 @@ func (l *LibraryStore) ImportTextOrJSON(raw []byte, defaultTitle string) ImportO
 	}
 }
 
+func (l *LibraryStore) ImportMidiTrack(filePath string, trackIdx int) ImportOutcome {
+	mr := ImportMidiFileTrack(filePath, trackIdx)
+	if !mr.OK {
+		return ImportOutcome{Message: mr.Error}
+	}
+	mr.Song.ID = l.nextID("mid")
+	l.Songs = append([]Song{mr.Song}, l.Songs...)
+	_ = l.SaveLibrary()
+
+	msg := fmt.Sprintf("成功导入 MIDI「%s」（%s%d 调）", mr.Song.Title, mr.Song.Tonic, mr.Song.Octave)
+	if mr.TruncatedCount > 0 {
+		msg = fmt.Sprintf("%s，超长已截断后 %d 个音符", msg, mr.TruncatedCount)
+	}
+	return ImportOutcome{
+		OK:            true,
+		ImportedCount: 1,
+		LastSongID:    mr.Song.ID,
+		Message:       msg,
+	}
+}
+
 func (l *LibraryStore) ImportFile(filePath string) ImportOutcome {
 	ext := strings.ToLower(filepath.Ext(filePath))
 	if ext == ".mid" || ext == ".midi" {
-		mr := ImportMidiFile(filePath)
-		if !mr.OK {
-			return ImportOutcome{Message: mr.Error}
-		}
-		mr.Song.ID = l.nextID("mid")
-		l.Songs = append([]Song{mr.Song}, l.Songs...)
-		_ = l.SaveLibrary()
-		return ImportOutcome{
-			OK:            true,
-			ImportedCount: 1,
-			LastSongID:    mr.Song.ID,
-			Message:       fmt.Sprintf("成功导入 MIDI「%s」", mr.Song.Title),
-		}
+		return l.ImportMidiTrack(filePath, -1)
 	}
 
 	raw, err := os.ReadFile(filePath)

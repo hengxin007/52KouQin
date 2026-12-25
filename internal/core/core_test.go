@@ -140,3 +140,218 @@ func TestWinInputStructSizeX64(t *testing.T) {
 		t.Fatalf("winInput size = %d, want 40", unsafe.Sizeof(winInput{}))
 	}
 }
+
+func buildTestSMF(format uint16, tpq uint16, tracks ...[]byte) []byte {
+	var smf bytes.Buffer
+	smf.WriteString("MThd")
+	_ = binary.Write(&smf, binary.BigEndian, uint32(6))
+	_ = binary.Write(&smf, binary.BigEndian, format)
+	_ = binary.Write(&smf, binary.BigEndian, uint16(len(tracks)))
+	_ = binary.Write(&smf, binary.BigEndian, tpq)
+	for _, trk := range tracks {
+		smf.WriteString("MTrk")
+		_ = binary.Write(&smf, binary.BigEndian, uint32(len(trk)))
+		smf.Write(trk)
+	}
+	return smf.Bytes()
+}
+
+func writeVLQ(buf *bytes.Buffer, v int) {
+	var tmp [4]byte
+	n := 0
+	tmp[n] = byte(v & 0x7F)
+	n++
+	v >>= 7
+	for v > 0 {
+		tmp[n] = byte((v & 0x7F) | 0x80)
+		n++
+		v >>= 7
+	}
+	for i := n - 1; i >= 0; i-- {
+		buf.WriteByte(tmp[i])
+	}
+}
+
+func TestMidiSmartTonicAndMultiTrackSelection(t *testing.T) {
+	// Track 0: tempo + bass accompaniment (C3, G3, C3, G3 - low notes, unnamed)
+	var t0 bytes.Buffer
+	t0.Write([]byte{0x00, 0xFF, 0x51, 0x03, 0x07, 0xA1, 0x20}) // 120 BPM
+	for _, p := range []byte{48, 55, 48, 55, 48, 55} {
+		t0.Write([]byte{0x00, 0x90, p, 80})
+		writeVLQ(&t0, 480)
+		t0.Write([]byte{0x80, p, 0})
+	}
+	t0.Write([]byte{0x00, 0xFF, 0x2F, 0x00})
+
+	// Track 1: named "Vocal Melody" in D major (D5 E5 F#5 G5 A5 B5 C#6 D6)
+	var t1 bytes.Buffer
+	name := "Vocal Melody"
+	t1.Write([]byte{0x00, 0xFF, 0x03, byte(len(name))})
+	t1.WriteString(name)
+	for _, p := range []byte{74, 76, 78, 79, 81, 83, 85, 86} {
+		t1.Write([]byte{0x00, 0x91, p, 100})
+		writeVLQ(&t1, 480)
+		t1.Write([]byte{0x81, p, 0})
+	}
+	t1.Write([]byte{0x00, 0xFF, 0x2F, 0x00})
+
+	smf := buildTestSMF(1, 480, t0.Bytes(), t1.Bytes())
+
+	// Inspect tracks via temp file
+	midPath := filepath.Join(t.TempDir(), "multi.mid")
+	if err := os.WriteFile(midPath, smf, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	insp := InspectMidiFile(midPath)
+	if !insp.OK {
+		t.Fatalf("InspectMidiFile failed: %s", insp.Error)
+	}
+	if len(insp.Tracks) != 2 {
+		t.Fatalf("expected 2 non-drum tracks, got %d", len(insp.Tracks))
+	}
+	if insp.AutoTrack != 1 {
+		t.Fatalf("expected Track 1 ('Vocal Melody') recommended, got %d (%+v)", insp.AutoTrack, insp.Tracks)
+	}
+	if insp.Tracks[1].Name != "Vocal Melody" {
+		t.Fatalf("expected track name 'Vocal Melody', got %q", insp.Tracks[1].Name)
+	}
+
+	// Auto-import should pick Track 1 AND auto-detect Tonic "D" (0 sharps!)
+	res := ImportMidiBytes(smf, "D大调测试")
+	if !res.OK {
+		t.Fatalf("ImportMidiBytes failed: %s", res.Error)
+	}
+	if res.Song.Tonic != "D" {
+		t.Fatalf("expected smart tonic 'D' for D-major scale, got %q", res.Song.Tonic)
+	}
+	plan := RenderSongPlan(res.Song, 0, false)
+	if !plan.OK || plan.SharpCount != 0 {
+		t.Fatalf("expected 0 sharp notes with Tonic D, got ok=%v sharps=%d err=%s", plan.OK, plan.SharpCount, plan.Error)
+	}
+
+	// Explicit manual import of Track 0 should return 6 notes
+	resT0 := ImportMidiBytesTrack(smf, "低音轨测试", 0)
+	if !resT0.OK {
+		t.Fatalf("ImportMidiBytesTrack(0) failed: %s", resT0.Error)
+	}
+	plan0 := RenderSongPlan(resT0.Song, 0, true)
+	if !plan0.OK || len(plan0.Notes) != 6 {
+		t.Fatalf("expected 6 notes from Track 0, got %d (err=%s)", len(plan0.Notes), plan0.Error)
+	}
+}
+
+func TestMidiMultiTempoAndTriplets(t *testing.T) {
+	// Tempo 1: 120 BPM (500000 us/beat) for 1 beat, then Tempo 2: 60 BPM (1000000 us/beat)
+	var trk bytes.Buffer
+	trk.Write([]byte{0x00, 0xFF, 0x51, 0x03, 0x07, 0xA1, 0x20}) // tick 0: 120 BPM
+	trk.Write([]byte{0x00, 0x90, 72, 96})
+	writeVLQ(&trk, 480) // 1 beat at 120 BPM = 0.5s
+	trk.Write([]byte{0x80, 72, 0})
+	// Switch to 60 BPM at tick 480
+	trk.Write([]byte{0x00, 0xFF, 0x51, 0x03, 0x0F, 0x42, 0x40}) // 1000000 us/beat
+	trk.Write([]byte{0x00, 0x90, 74, 96})
+	writeVLQ(&trk, 480) // 1 beat at 60 BPM = 1.0s
+	trk.Write([]byte{0x80, 74, 0})
+	trk.Write([]byte{0x00, 0xFF, 0x2F, 0x00})
+
+	smf := buildTestSMF(0, 480, trk.Bytes())
+	res := ImportMidiBytes(smf, "变速测试")
+	if !res.OK {
+		t.Fatalf("multi-tempo import failed: %s", res.Error)
+	}
+	plan := RenderSongPlan(res.Song, 0, true)
+	if !plan.OK || len(plan.Notes) != 2 {
+		t.Fatalf("expected 2 notes, got %d", len(plan.Notes))
+	}
+	// Total duration should be ~1.5s (0.5s + 1.0s), not 1.0s (which single-tempo would produce)
+	if plan.TotalDurationSec < 1.35 || plan.TotalDurationSec > 1.65 {
+		t.Fatalf("expected ~1.5s multi-tempo duration, got %.3fs", plan.TotalDurationSec)
+	}
+
+	// Verify triplet formatting helper
+	if got := formatBeatsSuffix(1.0 / 3.0); got != ":1/3" {
+		t.Fatalf("expected ':1/3' for triplet, got %q", got)
+	}
+	if got := formatBeatsSuffix(2.0 / 3.0); got != ":2/3" {
+		t.Fatalf("expected ':2/3' for 2/3 triplet, got %q", got)
+	}
+}
+
+func TestRecommendTransposeAndLibraryCRUD(t *testing.T) {
+	// A melody in C5 that has lots of sharps (#1 #2 #4 #5 #6 = Db major -> -1 semitone becomes C major!)
+	s := Song{
+		Title:    "半音很多",
+		Tonic:    "C",
+		Octave:   5,
+		BPM:      110,
+		HalfStep: true,
+		Score:    "#1 #2 4 #4 #5 #6 1 #1",
+	}
+	bestT, res, ok := RecommendTranspose(s, true)
+	if !ok || !res.OK {
+		t.Fatalf("RecommendTranspose failed: ok=%v err=%s", ok, res.Error)
+	}
+	if bestT != -1 {
+		t.Fatalf("expected recommended transpose -1, got %d (sharps=%d)", bestT, res.SharpCount)
+	}
+	if res.SharpCount != 0 {
+		t.Fatalf("expected 0 sharps after transpose -1, got %d", res.SharpCount)
+	}
+
+	// LibraryStore Rename, Delete & LastSongID persistence
+	tmp := t.TempDir()
+	store := NewLibraryStore(tmp)
+	store.LoadAll()
+	origID := store.Songs[1].ID
+	if !store.RenameSong(origID, "欢乐颂 · 定制版") {
+		t.Fatalf("RenameSong returned false")
+	}
+	store.Settings.LastSongID = origID
+	_ = store.SaveSettings()
+
+	findSong := func(st *LibraryStore, id string) *Song {
+		for i := range st.Songs {
+			if st.Songs[i].ID == id {
+				return &st.Songs[i]
+			}
+		}
+		return nil
+	}
+
+	reloaded := NewLibraryStore(tmp)
+	reloaded.LoadAll()
+	if reloaded.Settings.LastSongID != origID {
+		t.Fatalf("expected LastSongID %q, got %q", origID, reloaded.Settings.LastSongID)
+	}
+	if got := findSong(reloaded, origID); got == nil || got.Title != "欢乐颂 · 定制版" {
+		t.Fatalf("expected renamed title persisted, got %+v", got)
+	}
+	if !reloaded.DeleteSong(origID) {
+		t.Fatalf("DeleteSong returned false")
+	}
+	if findSong(reloaded, origID) != nil {
+		t.Fatalf("deleted song still found")
+	}
+}
+
+func TestModifierLeadTimingAndBreakpoint(t *testing.T) {
+	if modifierLeadWallSec(MouseLeft) != 0.012 {
+		t.Fatalf("expected 12ms lead for MouseLeft, got %v", modifierLeadWallSec(MouseLeft))
+	}
+	if modifierLeadWallSec(MouseRight) != 0.012 {
+		t.Fatalf("expected 12ms lead for MouseRight, got %v", modifierLeadWallSec(MouseRight))
+	}
+	if modifierLeadWallSec(MouseMid) != 0.008 {
+		t.Fatalf("expected 8ms lead for MouseMid, got %v", modifierLeadWallSec(MouseMid))
+	}
+	if modifierLeadWallSec(MouseNone) != 0 {
+		t.Fatalf("expected 0 lead for MouseNone, got %v", modifierLeadWallSec(MouseNone))
+	}
+
+	p := NewHarmonicaPlayer()
+	p.SetBreakpoint("song-1", 10.0, 20.0, 1.0)
+	snap := p.Snapshot()
+	if !snap.HasBreakpoint || snap.BreakpointSec != 10.0 || snap.ElapsedSec != 10.0 || snap.TotalSec != 20.0 {
+		t.Fatalf("unexpected breakpoint snapshot: %+v", snap)
+	}
+}

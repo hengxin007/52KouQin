@@ -60,7 +60,7 @@ func midiMsg(status, d1, d2 byte) uintptr {
 }
 
 // PianoAudition plays audition audio using Windows native GM Acoustic Grand Piano
-// (midiOutOpen Program 0 with warm concert hall reverb), matching MidiShow's grand piano tone.
+// (midiOutOpen Program 0 with warm concert hall reverb), reporting live progress.
 type PianoAudition struct {
 	mu      sync.Mutex
 	playing atomic.Bool
@@ -87,13 +87,14 @@ func (a *PianoAudition) Stop() {
 	a.playing.Store(false)
 }
 
-func (a *PianoAudition) Start(notes []PlanNote, totalSec, speed float64, onFinished func()) {
+func (a *PianoAudition) Start(notes []PlanNote, totalSec, speed float64, onProgress func(elapsedSec, totalSec float64), onFinished func()) {
 	a.Stop()
 	if len(notes) == 0 {
 		return
 	}
 
 	spd := clampFloat(speed, 0.5, 2.0)
+	wallTotal := totalSec / spd
 	a.cancel.Store(false)
 	a.playing.Store(true)
 
@@ -123,14 +124,14 @@ func (a *PianoAudition) Start(notes []PlanNote, totalSec, speed float64, onFinis
 		}
 
 		if opened {
-			a.playMidiGrandPiano(hmo, notesCopy, spd)
+			a.playMidiGrandPiano(hmo, notesCopy, spd, wallTotal, onProgress)
 		} else {
-			a.playWarmPianoFallback(notesCopy, totalSec, spd)
+			a.playWarmPianoFallback(notesCopy, totalSec, spd, wallTotal, onProgress)
 		}
 	}()
 }
 
-func (a *PianoAudition) playMidiGrandPiano(hmo uintptr, notes []PlanNote, spd float64) {
+func (a *PianoAudition) playMidiGrandPiano(hmo uintptr, notes []PlanNote, spd, wallTotal float64, onProgress func(float64, float64)) {
 	_, _, _ = procTimeBeginPeriod.Call(1)
 	defer procTimeEndPeriod.Call(1)
 
@@ -178,8 +179,24 @@ func (a *PianoAudition) playMidiGrandPiano(hmo uintptr, notes []PlanNote, spd fl
 	})
 
 	t0 := time.Now()
+	lastEmit := time.Time{}
+	emitProg := func(force bool) {
+		if onProgress == nil {
+			return
+		}
+		now := time.Now()
+		if !force && now.Sub(lastEmit) < 55*time.Millisecond {
+			return
+		}
+		lastEmit = now
+		el := math.Min(wallTotal, now.Sub(t0).Seconds())
+		onProgress(el, wallTotal)
+	}
+	emitProg(true)
+
 	for _, e := range evs {
 		for !a.cancel.Load() {
+			emitProg(false)
 			rem := e.timeSec - time.Since(t0).Seconds()
 			if rem <= 0.001 {
 				break
@@ -203,8 +220,10 @@ func (a *PianoAudition) playMidiGrandPiano(hmo uintptr, notes []PlanNote, spd fl
 	if !a.cancel.Load() {
 		tailEnd := time.Now().Add(450 * time.Millisecond)
 		for !a.cancel.Load() && time.Now().Before(tailEnd) {
+			emitProg(false)
 			time.Sleep(15 * time.Millisecond)
 		}
+		emitProg(true)
 	}
 
 	_, _, _ = procMidiOutShortMsg.Call(hmo, midiMsg(0xB0, 64, 0))
@@ -214,7 +233,7 @@ func (a *PianoAudition) playMidiGrandPiano(hmo uintptr, notes []PlanNote, spd fl
 	_, _, _ = procMidiOutClose.Call(hmo)
 }
 
-func (a *PianoAudition) playWarmPianoFallback(notes []PlanNote, totalSec, spd float64) {
+func (a *PianoAudition) playWarmPianoFallback(notes []PlanNote, totalSec, spd, wallTotal float64, onProgress func(float64, float64)) {
 	const sr = 44100
 	const twoPi = 2.0 * math.Pi
 	renderSec := math.Min(90.0, totalSec/spd+1.2)
@@ -269,8 +288,12 @@ func (a *PianoAudition) playWarmPianoFallback(notes []PlanNote, totalSec, spd fl
 		}
 		_, _, _ = procWaveOutPrepareHeader.Call(hwo, uintptr(unsafe.Pointer(&hdr)), unsafe.Sizeof(hdr))
 		_, _, _ = procWaveOutWrite.Call(hwo, uintptr(unsafe.Pointer(&hdr)), unsafe.Sizeof(hdr))
+		t0 := time.Now()
 		for !a.cancel.Load() && (hdr.dwFlags&whdrDone) == 0 {
-			time.Sleep(15 * time.Millisecond)
+			if onProgress != nil {
+				onProgress(math.Min(wallTotal, time.Since(t0).Seconds()), wallTotal)
+			}
+			time.Sleep(55 * time.Millisecond)
 		}
 		if a.cancel.Load() {
 			_, _, _ = procWaveOutReset.Call(hwo)

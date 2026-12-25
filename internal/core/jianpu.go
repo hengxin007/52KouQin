@@ -38,6 +38,19 @@ func TonicToSemitone(tonic string) int {
 	}
 }
 
+func SemitoneToTonic(semi int) string {
+	names := [12]string{"C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"}
+	m := semi % 12
+	if m < 0 {
+		m += 12
+	}
+	return names[m]
+}
+
+func MidiPitchName(pitch int) string {
+	return fmt.Sprintf("%s%d", SemitoneToTonic(pitch), (pitch/12)-1)
+}
+
 func ExtractHeader(scoreText string) HeaderInfo {
 	var info HeaderInfo
 	lines := strings.Split(scoreText, "\n")
@@ -270,7 +283,7 @@ func RenderSongPlanWithKeys(song Song, extraTranspose int, allowHalfStep bool, s
 				res.HighCount++
 			}
 
-			holdSec := math.Min(0.82*durSec, math.Max(0.02, durSec-0.03))
+			holdSec := math.Min(0.84*durSec, math.Max(0.035, durSec-0.02))
 			res.Notes = append(res.Notes, PlanNote{
 				Index:       noteIdx,
 				StartSec:    cursorSec,
@@ -294,6 +307,35 @@ func RenderSongPlanWithKeys(song Song, extraTranspose int, allowHalfStep bool, s
 	res.OK = true
 	res.TotalDurationSec = cursorSec
 	return res
+}
+
+// RecommendTranspose searches [-6, +6] semitones for the transpose with the fewest
+// mouse modifiers (penalizing sharps and left-mouse octave down, preferring 0 on ties).
+func RecommendTranspose(song Song, allowHalfStep bool) (bestTr int, bestPlan RenderResult, ok bool) {
+	bestCost := math.MaxInt
+	for tr := -6; tr <= 6; tr++ {
+		p := RenderSongPlan(song, tr, allowHalfStep)
+		if !p.OK {
+			continue
+		}
+		// Weight sharps highest, left-mouse slightly higher than right-mouse, slight tie-break toward 0
+		cost := p.SharpCount*12 + p.LowCount*5 + p.HighCount*3
+		better := !ok || cost < bestCost || (cost == bestCost && absInt(tr) < absInt(bestTr))
+		if better {
+			ok = true
+			bestCost = cost
+			bestTr = tr
+			bestPlan = p
+		}
+	}
+	return bestTr, bestPlan, ok
+}
+
+func absInt(v int) int {
+	if v < 0 {
+		return -v
+	}
+	return v
 }
 
 func FormatDurationMMSS(sec float64) string {

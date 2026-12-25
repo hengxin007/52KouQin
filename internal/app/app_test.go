@@ -172,3 +172,82 @@ func TestKanoUINavigationAndInteractions(t *testing.T) {
 		t.Errorf("untracked signal reads found: %v", u)
 	}
 }
+
+func TestNewFeaturesPersistenceAndDialogs(t *testing.T) {
+	dir := t.TempDir()
+	store := core.NewLibraryStore(dir)
+	store.LoadAll()
+	a := New(store, "")
+	defer a.Shutdown()
+
+	tt := ui.NewTester(a.View, 1060, 720)
+	tt.Advance(200 * time.Millisecond)
+
+	// 1. Select 3rd song and verify LastSongID persists across app restart
+	thirdSong := store.Songs[2]
+	a.selectedID.Set(thirdSong.ID)
+	tt.Advance(120 * time.Millisecond)
+
+	store2 := core.NewLibraryStore(dir)
+	store2.LoadAll()
+	if store2.Settings.LastSongID != thirdSong.ID {
+		t.Fatalf("expected persisted LastSongID %q, got %q", thirdSong.ID, store2.Settings.LastSongID)
+	}
+	a2 := New(store2, "")
+	defer a2.Shutdown()
+	if a2.selectedID.Peek() != thirdSong.ID {
+		t.Fatalf("expected app restart to restore song %q, got %q", thirdSong.ID, a2.selectedID.Peek())
+	}
+
+	// 2. Test Rename dialog open + save via button
+	a.openRenameDialog(thirdSong)
+	tt.Advance(150 * time.Millisecond)
+	if !tt.HasText("重命名曲目") {
+		t.Fatalf("expected Rename dialog to appear")
+	}
+	a.renameDraft.Set("两只老虎 · 练习版")
+	tt.Advance(60 * time.Millisecond)
+	if err := tt.Click("保存名称"); err != nil {
+		t.Fatalf("click 保存名称 failed: %v", err)
+	}
+	tt.Advance(120 * time.Millisecond)
+	foundRenamed := false
+	for _, sng := range store.Songs {
+		if sng.ID == thirdSong.ID && sng.Title == "两只老虎 · 练习版" {
+			foundRenamed = true
+			break
+		}
+	}
+	if !foundRenamed {
+		t.Fatalf("expected song title updated via dialog")
+	}
+
+	// 3. Test Recommend Transpose helper
+	a.applyRecommendedTranspose(thirdSong)
+	tt.Advance(100 * time.Millisecond)
+	tr := keyToTranspose(a.transposeStr.Peek())
+	if tr < -6 || tr > 6 {
+		t.Fatalf("recommended transpose out of range: %d", tr)
+	}
+
+	// 4. Test Player SetBreakpoint (scrubber seek backend)
+	a.Player.SetBreakpoint(thirdSong.ID, 6.0, 12.0, a.speed.Peek())
+	tt.Advance(100 * time.Millisecond)
+	snap := a.Player.Snapshot()
+	if !snap.HasBreakpoint || snap.BreakpointSec != 6.0 {
+		t.Fatalf("expected breakpoint set, got %+v", snap)
+	}
+
+	// 5. Test drag-over overlay rendering & zero untracked reads
+	a.fileDragOver.Set(true)
+	tt.Advance(100 * time.Millisecond)
+	if !tt.HasText("松开鼠标即可导入曲谱") {
+		t.Fatalf("expected drag-and-drop overlay text")
+	}
+	a.fileDragOver.Set(false)
+	tt.Advance(100 * time.Millisecond)
+
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Errorf("untracked signal reads found during new feature tests: %v", u)
+	}
+}

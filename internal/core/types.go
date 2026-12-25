@@ -71,6 +71,7 @@ type AppSettings struct {
 	DarkTheme    bool         `json:"darkTheme"`
 	AccentPreset string       `json:"accentPreset,omitempty"`
 	UIScale      float64      `json:"uiScale,omitempty"`
+	LastSongID   string       `json:"lastSongId,omitempty"`
 	Speed        float64      `json:"speed"`
 	Transpose    int          `json:"transpose"`
 	HalfStep     bool         `json:"halfStep"`
@@ -131,6 +132,26 @@ type ImportOutcome struct {
 	Message       string
 	ImportedCount int
 	LastSongID    string
+}
+
+type MidiTrackInfo struct {
+	Index       int
+	Name        string
+	NoteCount   int // Non-drum notes
+	AllNotes    int
+	PitchMin    int
+	PitchMax    int
+	Recommended bool
+}
+
+type MidiInspectResult struct {
+	OK         bool
+	Error      string
+	Path       string
+	Title      string
+	Tracks     []MidiTrackInfo
+	AutoTrack  int
+	AutoReason string
 }
 
 type HotkeyAction int
