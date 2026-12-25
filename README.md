@@ -108,8 +108,9 @@ cd 52KouQing
 
 ---
 
-## 🔗 更多资源
+## 🔗 更多资源与社区
 
+- **交流社区**：[LINUX DO](https://linux.do/)（真诚、友善、团结、专业）
 - **曲谱素材**：[MidiShow 曲谱站](https://www.midishow.com/)
 - **开源仓库**：[github.com/hengxin007/52KouQing](https://github.com/hengxin007/52KouQing)
 
