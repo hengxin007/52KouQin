@@ -1,16 +1,17 @@
 <div align="center">
 
-# 🎵 52KouQing · 三角洲口琴播放器
+<img src="assets/52KouQing.ico" width="76" height="76" alt="52KouQing Logo" />
 
-**极简、极致轻量的原生 C++20 Win32 + Direct2D《三角洲行动》口琴自动演奏器**
+# 52KouQing · 三角洲口琴播放器
 
-[![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D6?style=flat-square&logo=windows)](https://github.com/hengxin007/52KouQing)
-[![Language](https://img.shields.io/badge/C%2B%2B-20%20Native%20Win32-00599C?style=flat-square&logo=cplusplus)](https://github.com/hengxin007/52KouQing)
-[![UI](https://img.shields.io/badge/UI-Direct2D%20%2F%20DirectWrite-1A73E8?style=flat-square)](https://github.com/hengxin007/52KouQing)
-[![Size](https://img.shields.io/badge/Portable%20EXE-~606%20KB-10B981?style=flat-square)](https://github.com/hengxin007/52KouQing)
-[![License](https://img.shields.io/badge/License-MIT-6366F1?style=flat-square)](LICENSE)
+**轻量、原生 GPU 渲染的《三角洲行动》自动口琴演奏工具（零 WebView2 · 纯便携绿色版）**
 
-*零 WebView2 · 零第三方框架 · 无置顶浮窗绘制 · 单文件便携免安装*
+[![Platform](https://img.shields.io/badge/Platform-Windows%20x64-0067C0?style=flat-square&logo=windows)](https://github.com/hengxin007/52KouQing)
+[![Go](https://img.shields.io/badge/Go-1.27%2B%20(CGO%3D0)-00ADD8?style=flat-square&logo=go)](https://go.dev/)
+[![UI](https://img.shields.io/badge/UI-MyGo%20Native%20D3D11-2563EB?style=flat-square)](https://github.com/egoist/mygo)
+[![License](https://img.shields.io/badge/License-MIT-10B981?style=flat-square)](LICENSE)
+
+> ⚠️ **风险提示**：自动按键和鼠标输入可能违反游戏规则并导致封禁。请自行承担风险，切勿在对局中使用。本工具仅通过标准 Windows `SendInput` 发键，不上传内容，也不读写游戏内存。
 
 </div>
 
@@ -18,116 +19,112 @@
 
 ## ✨ 界面预览
 
+### 浅色 Fluent 默认界面
+<p align="center">
+  <img src="docs/screenshot-light.png" alt="52KouQing Light Mode" width="820" />
+</p>
+
+### 深色护眼模式 & 设置 / 更多资源
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/screenshot-main.png" alt="52KouQing 浅色主界面" width="100%" /><br/>
-      <sub><b>默认浅色 Fluent 界面</b>（左侧演奏设置 · 右侧宽敞曲库 · 底部统一播放条）</sub>
+      <img src="docs/screenshot-dark.png" alt="52KouQing Dark Mode" /><br/>
+      <sub>深色模式一键切换</sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/screenshot-dark.png" alt="52KouQing 深色主界面" width="100%" /><br/>
-      <sub><b>一键切换深色模式</b>（夜间切屏柔和护眼）</sub>
+      <img src="docs/screenshot-resources.png" alt="52KouQing Settings & Resources" /><br/>
+      <sub>设置面板 · 集成环境诊断与 MidiShow 曲谱站直达</sub>
     </td>
   </tr>
 </table>
 
-<p align="center">
-  <img src="docs/screenshot-resources.png" alt="设置与更多资源" width="52%" /><br/>
-  <sub><b>设置弹窗</b>：热键与常规 · 环境诊断与环回自检 · 更多资源（直达 MidiShow 与 GitHub）</sub>
-</p>
-
 ---
 
-## 🚀 核心特点
+## 🚀 核心特性
 
-| 特性 | 说明 |
-|---|---|
-| **极致轻量原生 UI** | 纯 C++20 + Win32 + Direct2D / DirectWrite 自绘，静态链接 CRT，主程序仅 **~606 KB**，无 WebView / Electron / Qt 负担 |
-| **无浮窗纯净运行** | 仅一个标准桌面主窗口，不创建任何游戏层置顶/透明覆盖窗口；仅通过标准 Windows `SendInput` 发键，不注入进程、不读写游戏内存 |
-| **支持 MIDI 与简谱** | 内置零依赖 Standard MIDI (`.mid` / `.midi`) 主旋律解析器，搭配 [MidiShow](https://www.midishow.com/) 下载即弹；同时支持 `.txt` / `.json` 与剪贴板粘贴简谱 |
-| **默认 0.75× 顺手倍速** | 支持 `0.50× – 2.00×` 自由调速、移调、允许半音、单曲循环与大钢琴音色试听（Windows 原生 GM 钢琴音源，与 MidiShow 同款听感） |
-| **多重安全守卫** | 前台窗口锁定（切窗即停并松键）、暂停立即松键 + 断点续播、UIPI 管理员权限检测、0.25s 迟滞保护、桌面修饰键保护 |
-| **便携免安装** | 全部配置与曲库落在程序同级 `data\` 目录，采用原子写入 + `.bak` 自动备份 + 损坏隔离机制 |
+- **纯原生 GPU 渲染（零 WebView2）**：基于 [MyGo](https://github.com/egoist/mygo) 原生 Direct3D 11 渲染引擎构建，不依赖浏览器内核，启动秒开、文字清晰、丝滑 150ms 过渡动效，彻底告别传统 Win32 控件闪烁问题。
+- **三角洲口琴精准映射**：
+  - 音阶键位：`1–7 / ^1` → `Z X C V B N M ,`（`VkKeyScanExW` + `MapVirtualKeyExW` 硬件扫描码发键）
+  - 鼠标变调键：`左键` 降八度 · `中键` 升半音 · `右键` 升八度
+  - 严格按键时序：先按鼠标修饰键 → 再按音阶键 → 保持时长 → 先松音阶键 → 逆序释放鼠标修饰键，暂停/急停瞬间零残留释放。
+- **内置原声大钢琴试听引擎**：调用 Windows 原生 GM 音源（`winmm.dll` Acoustic Grand Piano + 音乐厅混响），试听手感媲美 MidiShow，支持随时打断与静音清理。
+- **多格式曲库管理**：
+  - 支持直接导入 `.mid` / `.midi`（内置零依赖 SMF 旋律提取器，自动跳过鼓轨并折叠和弦为高音旋律）、简谱 `.txt` 与 `.json` 曲库。
+  - 将曲谱放入 `data\songs\` 目录后点击「刷新」即可自动扫描入库。
+- **多重安全演奏守卫**：
+  - 默认 `0.75×` 舒适倍速（`0.50× – 2.00×` 可调，支持左栏与底栏倍速胶囊实时联动）。
+  - 3 秒可中断倒计时、前台窗口锁定守卫（切窗立即停键）、UIPI 管理员权限预检、系统修饰键防误触检测、0.25s 卡顿迟滞保护。
+  - 非独占 `GetAsyncKeyState` 全局热键（默认 `F1` 开始/暂停、`F2` 断点续播、`F10` 急停，均可在设置中自定义且自动防冲突）。
+  - 设置内置「环境诊断」面板，一键运行 `SendInput → GetAsyncKeyState` 环回自检。
+- **纯便携绿色架构**：所有配置与曲库均原子化保存在程序同级 `data\` 目录（含 `.bak` 备份与损坏文件自动隔离），拷贝即走，不写注册表。
 
 ---
 
 ## 📦 便携版目录结构
 
-仅发布绿色便携版，解压后双击 `52KouQing.exe` 即可使用，不写注册表、不污染系统目录：
+本工具仅发布便携绿色版，解压后直接双击 `52KouQing.exe` 即可运行：
 
 ```text
 52KouQing\
-├─ 52KouQing.exe          # 主程序（单文件 x64 静态链接）
+├─ 52KouQing.exe        # 主程序（单文件独立可执行程序）
 └─ data\
-   ├─ settings.json       # 主题 / 倍速 / 热键 / 倒计时 / 可选窗口关键字
-   ├─ library.json        # 曲库缓存（自动生成 .bak 备份）
-   └─ songs\              # 把 .mid / .txt / .json 曲谱丢进来，点「刷新」即可载入
+   ├─ settings.json     # 演奏设置、主题与全局热键配置
+   ├─ library.json      # 我的曲库索引与简谱数据
+   └─ songs\            # 曲谱目录（放入 .mid / .midi / .txt / .json 后点「刷新」自动导入）
 ```
 
 ---
 
-## 🎹 键位映射与快捷键
+## 🎹 简谱语法速查
 
-### 《三角洲行动》口琴输入映射
-
-| 游戏内操作 | 模拟输入 |
-|---|---|
-| 8 个音阶孔（`1 2 3 4 5 6 7 ^1`） | 键盘 `Z X C V B N M ,`（物理扫描码 `0x2C – 0x33`） |
-| 降八度（低音 `_1 – _7`） | 按住 **鼠标左键** |
-| 升半音（`#1` 等半音） | 按住 **鼠标中键** |
-| 升八度（高音 `^2 – ^7`） | 按住 **鼠标右键** |
-
-### 全局控制热键（可在「设置 → 热键与常规」中自定义）
-
-| 默认热键 | 功能 |
-|---|---|
-| `F1` | **开始 / 暂停**（首次按倒计时 3 秒后演奏；演奏中按下立刻松键暂停） |
-| `F2` | **断点继续**（从上次暂停或急停的位置倒计时后接续演奏） |
-| `F10` | **紧急停止**（倒计时与演奏全程有效，立即停止并彻底释放所有按键） |
-
-> 💡 **提示**：若游戏以**管理员身份**运行，Windows UIPI 会拦截普通权限进程的模拟输入——右键 `52KouQing.exe` 选择「以管理员身份运行」即可（可在「设置 → 环境诊断」中一键查看权限状态并运行 `SendInput` 环回自检）。
-
----
-
-## 🎼 简谱语法速查
+在「粘贴简谱」或 `.txt` 文件中，支持简洁直观的数字简谱语法：
 
 ```text
 // 曲名 · 110 BPM
 1 1 5 5 | 6 6 5:2 | 4 4 3 3 | 2 2 1:2
-_5 _6 _7 1 | 2 3 4 #4 | 5 6 7 ^1 | ^2:1/2 ^1:1.5 0
+_5 _6 _7 1 | 2 3 4 #4 | 5 6 7 ^1 | ^2:1.5 ^1:0.5 0:1
 ```
 
-- `1–7`：中音音阶，`0`：休止符
-- `^` / `_`：升 / 降八度（`^1` 直接映射到第 8 孔 `,` 键）
-- `#` / `b`：升 / 降半音
-- `:时值`：拍数，支持整数、小数与分数（如 `:2`、`:1.5`、`:1/2`），省略默认 1 拍
-- `//`：行注释（首行注释支持自动提取曲名与 BPM），`|`：小节线（视作空白）
+| 记号 | 含义 | 示例 |
+| :--- | :--- | :--- |
+| `1` – `7` | 中音区音阶（对应 `Z X C V B N M`） | `1 3 5` |
+| `^1` – `^7` | 升八度（`^1` 走 `,` 键，其余按住鼠标右键） | `^1 ^2 ^3` |
+| `_1` – `_7` | 降八度（按住鼠标左键） | `_5 _6 _7` |
+| `#` / `b` | 升半音 / 降半音（按住鼠标中键，需勾选「允许半音」） | `#4`、`b7` |
+| `0` | 休止符 | `0`、`0:2` |
+| `:拍数` | 音符时值（支持小数与分数，默认 `1` 拍） | `5:2`、`3:0.5`、`1:1/4` |
+| `|` / `//` | 小节分隔线（自动忽略）/ 行注释（首行自动提取曲名与 BPM） | `// 小星星 · 110 BPM` |
 
 ---
 
 ## 🛠️ 从源码编译
 
-需要 **Windows 10/11 x64** 与 **Visual Studio 2022 Build Tools**（含 MSVC C++ 工具集与 Windows 10/11 SDK）：
+需要 **Go 1.27.3+**（Windows x64，纯 Go 零 CGO，无需 Visual Studio 或 GCC）：
 
-```bat
+```powershell
+# 克隆仓库
 git clone https://github.com/hengxin007/52KouQing.git
 cd 52KouQing
-build.bat
+
+# 一键运行单元测试并编译便携版 dist\52KouQing\52KouQing.exe
+.\build.bat
 ```
 
-`build.bat` 会自动完成：
-1. 编译并运行 36 项 C++ 核心单元测试（`tests/test_core.cpp`）
-2. 编译 Win32 图标与 DPI 清单资源（`assets/app.rc`）
-3. 静态链接编译便携版主程序至 `dist\52KouQing\52KouQing.exe`
+手动编译命令：
+
+```powershell
+$env:CGO_ENABLED = "0"
+go test -v ./...
+go build -trimpath -tags mygo_noinspector -ldflags "-s -w -H=windowsgui -X github.com/egoist/mygo.production=1" -o dist\52KouQing\52KouQing.exe .
+```
 
 ---
 
-## ⚠️ 免责声明
+## 🔗 更多资源
 
-本项目仅供个人技术学习与离线娱乐使用。自动化键鼠输入可能违反游戏用户协议，请自行评估并承担账号风险，**切勿在竞技对局中使用**。
-
----
+- **曲谱素材**：[MidiShow 曲谱站](https://www.midishow.com/) — 丰富的流行、游戏、动漫与纯音乐 MIDI 乐谱
+- **开源仓库**：[github.com/hengxin007/52KouQing](https://github.com/hengxin007/52KouQing)
 
 ## 📄 开源协议
 
-基于 [MIT License](LICENSE) 开源。
+本项目基于 [MIT License](LICENSE) 开源。

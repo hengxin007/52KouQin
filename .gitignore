@@ -1,9 +1,8 @@
-build/
+# Build artifacts & portable runtime data
 dist/
-*.obj
-*.res
-*.pdb
-*.ilk
+*.exe
 *.bak
 *.tmp
-data/
+*.corrupt.*
+.DS_Store
+Thumbs.db
