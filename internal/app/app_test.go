@@ -144,14 +144,14 @@ func TestKanoUINavigationAndInteractions(t *testing.T) {
 		tt.Advance(200 * time.Millisecond)
 	}
 
-	// Filter to keyboard-only songs
-	if err := tt.Click("纯键盘"); err != nil {
-		t.Fatalf("click filter 纯键盘 failed: %v", err)
+	// Verify built-in song is visible and filter buttons work cleanly
+	if !tt.HasText("嘉豪小曲三角洲适配版") {
+		t.Fatalf("expected built-in song 嘉豪小曲三角洲适配版 in library")
+	}
+	if err := tt.Click("含变调"); err != nil {
+		t.Fatalf("click filter 含变调 failed: %v", err)
 	}
 	tt.Advance(120 * time.Millisecond)
-	if !tt.HasText("（三角洲口琴适配）小星星") {
-		t.Fatalf("expected 小星星 in 纯键盘 filter")
-	}
 	_ = tt.Click("全部")
 	tt.Advance(120 * time.Millisecond)
 
@@ -177,35 +177,40 @@ func TestNewFeaturesPersistenceAndDialogs(t *testing.T) {
 	dir := t.TempDir()
 	store := core.NewLibraryStore(dir)
 	store.LoadAll()
+	// Import an extra test song so we can verify LastSongID switching & persistence across restart
+	out := store.ImportTextOrJSON([]byte("// 测试曲 · 120 BPM\n1 2 3 4 5"), "测试曲")
+	if !out.OK {
+		t.Fatalf("failed to import test song: %s", out.Message)
+	}
 	a := New(store, "")
 	defer a.Shutdown()
 
 	tt := ui.NewTester(a.View, 1060, 720)
 	tt.Advance(200 * time.Millisecond)
 
-	// 1. Select 3rd song and verify LastSongID persists across app restart
-	thirdSong := store.Songs[2]
-	a.selectedID.Set(thirdSong.ID)
+	// 1. Select the second song and verify LastSongID persists across app restart
+	secondSong := store.Songs[1]
+	a.selectedID.Set(secondSong.ID)
 	tt.Advance(120 * time.Millisecond)
 
 	store2 := core.NewLibraryStore(dir)
 	store2.LoadAll()
-	if store2.Settings.LastSongID != thirdSong.ID {
-		t.Fatalf("expected persisted LastSongID %q, got %q", thirdSong.ID, store2.Settings.LastSongID)
+	if store2.Settings.LastSongID != secondSong.ID {
+		t.Fatalf("expected persisted LastSongID %q, got %q", secondSong.ID, store2.Settings.LastSongID)
 	}
 	a2 := New(store2, "")
 	defer a2.Shutdown()
-	if a2.selectedID.Peek() != thirdSong.ID {
-		t.Fatalf("expected app restart to restore song %q, got %q", thirdSong.ID, a2.selectedID.Peek())
+	if a2.selectedID.Peek() != secondSong.ID {
+		t.Fatalf("expected app restart to restore song %q, got %q", secondSong.ID, a2.selectedID.Peek())
 	}
 
 	// 2. Test Rename dialog open + save via button
-	a.openRenameDialog(thirdSong)
+	a.openRenameDialog(secondSong)
 	tt.Advance(150 * time.Millisecond)
 	if !tt.HasText("重命名曲目") {
 		t.Fatalf("expected Rename dialog to appear")
 	}
-	a.renameDraft.Set("两只老虎 · 练习版")
+	a.renameDraft.Set("嘉豪小曲 · 练习版")
 	tt.Advance(60 * time.Millisecond)
 	if err := tt.Click("保存名称"); err != nil {
 		t.Fatalf("click 保存名称 failed: %v", err)
@@ -213,7 +218,7 @@ func TestNewFeaturesPersistenceAndDialogs(t *testing.T) {
 	tt.Advance(120 * time.Millisecond)
 	foundRenamed := false
 	for _, sng := range store.Songs {
-		if sng.ID == thirdSong.ID && sng.Title == "两只老虎 · 练习版" {
+		if sng.ID == secondSong.ID && sng.Title == "嘉豪小曲 · 练习版" {
 			foundRenamed = true
 			break
 		}
@@ -223,7 +228,7 @@ func TestNewFeaturesPersistenceAndDialogs(t *testing.T) {
 	}
 
 	// 3. Test Recommend Transpose helper
-	a.applyRecommendedTranspose(thirdSong)
+	a.applyRecommendedTranspose(secondSong)
 	tt.Advance(100 * time.Millisecond)
 	tr := keyToTranspose(a.transposeStr.Peek())
 	if tr < -6 || tr > 6 {
@@ -231,7 +236,7 @@ func TestNewFeaturesPersistenceAndDialogs(t *testing.T) {
 	}
 
 	// 4. Test Player SetBreakpoint (scrubber seek backend)
-	a.Player.SetBreakpoint(thirdSong.ID, 6.0, 12.0, a.speed.Peek())
+	a.Player.SetBreakpoint(secondSong.ID, 6.0, 12.0, a.speed.Peek())
 	tt.Advance(100 * time.Millisecond)
 	snap := a.Player.Snapshot()
 	if !snap.HasBreakpoint || snap.BreakpointSec != 6.0 {

@@ -115,9 +115,20 @@ func TestLibraryStorePortableAndQuarantine(t *testing.T) {
 	if store.Settings.Speed != 0.75 || store.Settings.DarkTheme {
 		t.Fatalf("unexpected defaults: %+v", store.Settings)
 	}
-	if len(store.Songs) != 7 {
-		t.Fatalf("expected 7 built-in songs, got %d", len(store.Songs))
+	if len(store.Songs) != 1 {
+		t.Fatalf("expected 1 built-in song, got %d", len(store.Songs))
 	}
+	if store.Songs[0].Title != "嘉豪小曲三角洲适配版" {
+		t.Fatalf("unexpected built-in song title: %q", store.Songs[0].Title)
+	}
+	builtInPlan := RenderSongPlan(store.Songs[0], 0, true)
+	if !builtInPlan.OK || len(builtInPlan.Notes) == 0 {
+		t.Fatalf("built-in song render failed: ok=%v err=%s", builtInPlan.OK, builtInPlan.Error)
+	}
+	t.Logf("Built-in song %q: %s%d %d BPM, %d notes, dur=%.2fs, low=%d sharp=%d high=%d",
+		store.Songs[0].Title, store.Songs[0].Tonic, store.Songs[0].Octave, store.Songs[0].BPM,
+		len(builtInPlan.Notes), builtInPlan.TotalDurationSec,
+		builtInPlan.LowCount, builtInPlan.SharpCount, builtInPlan.HighCount)
 
 	// Corrupt settings.json -> quarantine & fallback
 	setPath := filepath.Join(tmp, "settings.json")
@@ -302,8 +313,8 @@ func TestRecommendTransposeAndLibraryCRUD(t *testing.T) {
 	tmp := t.TempDir()
 	store := NewLibraryStore(tmp)
 	store.LoadAll()
-	origID := store.Songs[1].ID
-	if !store.RenameSong(origID, "欢乐颂 · 定制版") {
+	origID := store.Songs[0].ID
+	if !store.RenameSong(origID, "嘉豪小曲 · 定制版") {
 		t.Fatalf("RenameSong returned false")
 	}
 	store.Settings.LastSongID = origID
@@ -323,7 +334,7 @@ func TestRecommendTransposeAndLibraryCRUD(t *testing.T) {
 	if reloaded.Settings.LastSongID != origID {
 		t.Fatalf("expected LastSongID %q, got %q", origID, reloaded.Settings.LastSongID)
 	}
-	if got := findSong(reloaded, origID); got == nil || got.Title != "欢乐颂 · 定制版" {
+	if got := findSong(reloaded, origID); got == nil || got.Title != "嘉豪小曲 · 定制版" {
 		t.Fatalf("expected renamed title persisted, got %+v", got)
 	}
 	if !reloaded.DeleteSong(origID) {

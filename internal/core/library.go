@@ -1,6 +1,7 @@
 package core
 
 import (
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -9,6 +10,9 @@ import (
 	"sync/atomic"
 	"time"
 )
+
+//go:embed builtin_jiahao.mid
+var builtinJiahaoMIDI []byte
 
 var idSeq atomic.Int64
 
@@ -40,54 +44,14 @@ func (l *LibraryStore) nextID(prefix string) string {
 }
 
 func DefaultBuiltInSongs() []Song {
-	return []Song{
-		{
-			ID: "s1", Title: "（三角洲口琴适配）小星星", Tonic: "C", Octave: 5, BPM: 110, HalfStep: true,
-			Score: "// 小星星 · 110 BPM\n" +
-				"1 1 5 5 | 6 6 5:2 | 4 4 3 3 | 2 2 1:2\n" +
-				"5 5 4 4 | 3 3 2:2 | 5 5 4 4 | 3 3 2:2\n" +
-				"1 1 5 5 | 6 6 5:2 | 4 4 3 3 | 2 2 1:2",
-		},
-		{
-			ID: "s2", Title: "（三角洲适配）欢乐颂 - 贝多芬", Tonic: "C", Octave: 5, BPM: 116, HalfStep: true,
-			Score: "// 欢乐颂 · 116 BPM\n" +
-				"3 3 4 5 | 5 4 3 2 | 1 1 2 3 | 3:1.5 2:0.5 2:2\n" +
-				"3 3 4 5 | 5 4 3 2 | 1 1 2 3 | 2:1.5 1:0.5 1:2\n" +
-				"2 2 3 1 | 2 3:0.5 4:0.5 3 1 | 2 3:0.5 4:0.5 3 2 | 1 2 _5:2",
-		},
-		{
-			ID: "s3", Title: "两只老虎（轻松入门）", Tonic: "C", Octave: 5, BPM: 120, HalfStep: true,
-			Score: "// 两只老虎 · 120 BPM\n" +
-				"1 2 3 1 | 1 2 3 1 | 3 4 5:2 | 3 4 5:2\n" +
-				"5:0.5 6:0.5 5:0.5 4:0.5 3 1 | 5:0.5 6:0.5 5:0.5 4:0.5 3 1\n" +
-				"2 _5 1:2 | 2 _5 1:2",
-		},
-		{
-			ID: "s4", Title: "音阶与变调自检（含低八度 / 半音 / 高八度）", Tonic: "C", Octave: 5, BPM: 96, HalfStep: true,
-			Score: "// 全音域自检：低八度(左键) -> 中音 -> 升半音(中键) -> 高八度(右键)\n" +
-				"_5 _6 _7 1 | 2 3 4 #4 | 5 6 7 ^1 | ^2 ^3 ^2 ^1:2",
-		},
-		{
-			ID: "s5", Title: "绿袖子（三角洲口琴独奏版）", Tonic: "C", Octave: 5, BPM: 92, HalfStep: true,
-			Score: "// Greensleeves · 92 BPM\n" +
-				"6 | ^1:2 ^2 | ^3:1.5 ^4:0.5 ^3 | ^2:2 7 | 5:1.5 6:0.5 7\n" +
-				"^1:2 6 | 6:1.5 #5:0.5 6 | 7:2 #5 | 3:2 6\n" +
-				"^1:2 ^2 | ^3:1.5 ^4:0.5 ^3 | ^2:2 7 | 5:1.5 6:0.5 7\n" +
-				"^1:1.5 7:0.5 6 | #5:1.5 #4:0.5 #5 | 6:3 0",
-		},
-		{
-			ID: "s6", Title: "起风了（高潮旋律片段）", Tonic: "C", Octave: 5, BPM: 118, HalfStep: true,
-			Score: "// 起风了 · 118 BPM\n" +
-				"2 3 5 6 ^1:2 | ^2 ^1 6 5 6:2 | 5 3 2 3 5:2 | 3 2 1 _6 1:2\n" +
-				"2 3 5 6 ^1:2 | ^2 ^3 ^2 ^1 6:2 | 5 6 ^1 ^2 ^1:3 | 0",
-		},
-		{
-			ID: "s7", Title: "菊次郎的夏天（轻松片段 · 三角洲口琴版）", Tonic: "C", Octave: 5, BPM: 124, HalfStep: true,
-			Score: "// Summer 片段 · 124 BPM\n" +
-				"3 5 6 5 | ^1 6 5 3 | 2 3 5 3 | 2:2 0\n" +
-				"3 5 6 5 | ^1 ^2 ^1 6 | 5 6 5 3 | 1:2 0",
-		},
+	res := ImportMidiBytes(builtinJiahaoMIDI, "嘉豪小曲三角洲适配版")
+	if res.OK {
+		song := res.Song
+		song.ID = "s1"
+		song.Title = "嘉豪小曲三角洲适配版"
+		return []Song{song}
 	}
+	return []Song{}
 }
 
 func (l *LibraryStore) LoadAll() string {
