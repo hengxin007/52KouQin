@@ -48,11 +48,11 @@ func main() {
 
 	mygo.App.WhenReady(func() {
 		mainWin = mygo.NewWindow(mygo.WindowOptions{
-			Title:             "52KouQing · 三角洲口琴播放器",
-			Width:             960,
-			Height:            600,
-			MinWidth:          780,
-			MinHeight:         490,
+			Title:             "52KouQing",
+			Width:             980,
+			Height:            660,
+			MinWidth:          820,
+			MinHeight:         540,
 			TitleBarStyle:     mygo.TitleBarHidden,
 			HideWindowButtons: true,
 			Content:           ui.View(application.View),
