@@ -36,9 +36,11 @@ private:
 
     void initD2D();
     void ensureRT();
+    void ensureBackbuffer(HDC refHdc, int w, int h);
+    void releaseBackbuffer();
     void updateThemeObjects();
     void updateLayout();
-    void paint();
+    void paint(HDC hdc);
 
     void onLeftDown(float x, float y);
     void onMouseWheel(int delta);
@@ -61,8 +63,12 @@ private:
 
     ComPtr<ID2D1Factory> d2d_;
     ComPtr<IDWriteFactory> dwrite_;
-    ComPtr<ID2D1HwndRenderTarget> rt_;
+    ComPtr<ID2D1DCRenderTarget> rt_;
     ComPtr<ID2D1SolidColorBrush> brush_;
+    HDC memDc_ = nullptr;
+    HBITMAP memBmp_ = nullptr;
+    HBITMAP oldBmp_ = nullptr;
+    int bufW_ = 0, bufH_ = 0;
     D2DFonts fonts_;
     ThemePalette th_;
 
@@ -75,10 +81,14 @@ private:
     std::string searchQuery_;
     PlaySnapshot playSnap_;
 
+    int hitTestHoverKey(float x, float y) const;
+
     float dpiScale_ = 1.0f;
     float winW_ = 960.0f;
     float winH_ = 600.0f;
     float mx_ = -1.0f, my_ = -1.0f;
+    int lastHoverKey_ = -1;
+    bool trackingMouse_ = false;
     float listScrollY_ = 0.0f;
 
     std::string toastText_;

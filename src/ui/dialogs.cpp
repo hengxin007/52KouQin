@@ -43,8 +43,11 @@ struct SettingsDlgState {
     HWND parent = nullptr;
     ID2D1Factory* d2d = nullptr;
     IDWriteFactory* dwrite = nullptr;
-    ComPtr<ID2D1HwndRenderTarget> rt;
+    ComPtr<ID2D1DCRenderTarget> rt;
     ComPtr<ID2D1SolidColorBrush> brush;
+    HDC memDc = nullptr;
+    HBITMAP memBmp = nullptr, oldBmp = nullptr;
+    int bufW = 0, bufH = 0;
     D2DFonts fonts;
     ThemePalette th;
 
@@ -63,6 +66,30 @@ struct SettingsDlgState {
 
     float dpiScale = 1.0f;
     float mx = -1, my = -1;
+    int lastHover = -1;
+
+    int hoverKey(float x, float y) const {
+        if (ptInRectF(rcClose, x, y)) return 1;
+        for (int i = 0; i < 3; ++i) if (ptInRectF(rcTab[i], x, y)) return 10 + i;
+        if (activeTab == 0) {
+            if (ptInRectF(rcHkPlay, x, y)) return 20;
+            if (ptInRectF(rcHkResume, x, y)) return 21;
+            if (ptInRectF(rcHkStop, x, y)) return 22;
+            if (ptInRectF(rcCdMinus, x, y)) return 23;
+            if (ptInRectF(rcCdPlus, x, y)) return 24;
+            if (ptInRectF(rcBtnReset, x, y)) return 25;
+            if (ptInRectF(rcBtnCancel, x, y)) return 26;
+            if (ptInRectF(rcBtnSave, x, y)) return 27;
+        } else if (activeTab == 1) {
+            if (ptInRectF(rcBtnRunTest, x, y)) return 30;
+            if (ptInRectF(rcBtnSave, x, y)) return 31;
+        } else {
+            if (ptInRectF(rcCardMidi, x, y)) return 40;
+            if (ptInRectF(rcCardGitHub, x, y)) return 41;
+            if (ptInRectF(rcBtnSave, x, y)) return 42;
+        }
+        return 0;
+    }
 
     // Hit rects (DIPs)
     D2D1_RECT_F rcClose{}, rcTab[3]{};
@@ -116,21 +143,48 @@ struct SettingsDlgState {
         }
     }
 
+    void releaseBuf() {
+        if (memDc) {
+            if (oldBmp) { SelectObject(memDc, oldBmp); oldBmp = nullptr; }
+            if (memBmp) { DeleteObject(memBmp); memBmp = nullptr; }
+            DeleteDC(memDc); memDc = nullptr;
+        }
+        bufW = bufH = 0;
+    }
+
     void ensureRT() {
         if (rt) return;
-        RECT rc{};
-        GetClientRect(hwnd, &rc);
-        auto sz = D2D1::SizeU(std::max<LONG>(1, rc.right - rc.left), std::max<LONG>(1, rc.bottom - rc.top));
-        if (SUCCEEDED(d2d->CreateHwndRenderTarget(D2D1::RenderTargetProperties(), D2D1::HwndRenderTargetProperties(hwnd, sz), &rt))) {
+        D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
+            D2D1_RENDER_TARGET_TYPE_DEFAULT,
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE));
+        if (SUCCEEDED(d2d->CreateDCRenderTarget(&props, &rt))) {
             float dpi = (float)GetDpiForWindow(hwnd);
             rt->SetDpi(dpi, dpi);
             rt->CreateSolidColorBrush(th.text, &brush);
         }
     }
 
-    void paint() {
+    void paint(HDC windowHdc) {
         ensureRT();
         if (!rt || !brush) return;
+        RECT rc{};
+        GetClientRect(hwnd, &rc);
+        int pw = rc.right - rc.left, ph = rc.bottom - rc.top;
+        if (pw <= 0 || ph <= 0) return;
+        if (!memDc || bufW != pw || bufH != ph) {
+            releaseBuf();
+            memDc = CreateCompatibleDC(windowHdc);
+            BITMAPINFO bmi{};
+            bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+            bmi.bmiHeader.biWidth = pw; bmi.bmiHeader.biHeight = -ph;
+            bmi.bmiHeader.biPlanes = 1; bmi.bmiHeader.biBitCount = 32;
+            bmi.bmiHeader.biCompression = BI_RGB;
+            void* bits = nullptr;
+            memBmp = CreateDIBSection(windowHdc, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
+            if (memBmp) oldBmp = (HBITMAP)SelectObject(memDc, memBmp);
+            bufW = pw; bufH = ph;
+        }
+        if (FAILED(rt->BindDC(memDc, &rc))) return;
         D2DCanvas cv{ d2d, dwrite, rt.Get(), brush.Get() };
         float W = 540.0f, H = 500.0f;
 
@@ -324,9 +378,12 @@ struct SettingsDlgState {
             cv.text(L"关闭", rcCloseBtn, fonts.ui12.Get(), th.text, DWRITE_TEXT_ALIGNMENT_CENTER);
         }
 
-        if (rt->EndDraw() == D2DERR_RECREATE_TARGET) {
+        HRESULT hrEnd = rt->EndDraw();
+        if (hrEnd == D2DERR_RECREATE_TARGET) {
             rt.Reset();
             brush.Reset();
+        } else if (SUCCEEDED(hrEnd)) {
+            BitBlt(windowHdc, 0, 0, pw, ph, memDc, 0, 0, SRCCOPY);
         }
     }
 
@@ -429,8 +486,8 @@ LRESULT CALLBACK settingsDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         case WM_PAINT: {
             PAINTSTRUCT ps;
-            BeginPaint(hwnd, &ps);
-            if (st) st->paint();
+            HDC hdc = BeginPaint(hwnd, &ps);
+            if (st) st->paint(hdc);
             EndPaint(hwnd, &ps);
             return 0;
         }
@@ -439,7 +496,11 @@ LRESULT CALLBACK settingsDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (st) {
                 st->mx = (float)(short)LOWORD(lp) / st->dpiScale;
                 st->my = (float)(short)HIWORD(lp) / st->dpiScale;
-                InvalidateRect(hwnd, nullptr, FALSE);
+                int hk = st->hoverKey(st->mx, st->my);
+                if (hk != st->lastHover) {
+                    st->lastHover = hk;
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                }
             }
             return 0;
         }
@@ -464,6 +525,7 @@ LRESULT CALLBACK settingsDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         case WM_DESTROY:
             if (st) {
+                st->releaseBuf();
                 if (st->hFontEdit) DeleteObject(st->hFontEdit);
                 if (st->hBrushEdit) DeleteObject(st->hBrushEdit);
             }
@@ -479,8 +541,11 @@ struct ImportDlgState {
     HWND hwnd = nullptr;
     ID2D1Factory* d2d = nullptr;
     IDWriteFactory* dwrite = nullptr;
-    ComPtr<ID2D1HwndRenderTarget> rt;
+    ComPtr<ID2D1DCRenderTarget> rt;
     ComPtr<ID2D1SolidColorBrush> brush;
+    HDC memDc = nullptr;
+    HBITMAP memBmp = nullptr, oldBmp = nullptr;
+    int bufW = 0, bufH = 0;
     D2DFonts fonts;
     ThemePalette th;
     LibraryStore* store = nullptr;
@@ -495,6 +560,16 @@ struct ImportDlgState {
     HBRUSH hBrushEdit = nullptr;
     float dpiScale = 1.0f;
     float mx = -1, my = -1;
+    int lastHover = -1;
+
+    int hoverKey(float x, float y) const {
+        if (ptInRectF(rcClose, x, y)) return 1;
+        if (ptInRectF(rcBtnFile, x, y)) return 2;
+        if (ptInRectF(rcBtnSample, x, y)) return 3;
+        if (ptInRectF(rcBtnCancel, x, y)) return 4;
+        if (ptInRectF(rcBtnOk, x, y)) return 5;
+        return 0;
+    }
 
     D2D1_RECT_F rcClose{}, rcBtnFile{}, rcBtnSample{}, rcEditBox{}, rcBtnCancel{}, rcBtnOk{};
 
@@ -517,21 +592,48 @@ struct ImportDlgState {
         }
     }
 
+    void releaseBuf() {
+        if (memDc) {
+            if (oldBmp) { SelectObject(memDc, oldBmp); oldBmp = nullptr; }
+            if (memBmp) { DeleteObject(memBmp); memBmp = nullptr; }
+            DeleteDC(memDc); memDc = nullptr;
+        }
+        bufW = bufH = 0;
+    }
+
     void ensureRT() {
         if (rt) return;
-        RECT rc{};
-        GetClientRect(hwnd, &rc);
-        auto sz = D2D1::SizeU(std::max<LONG>(1, rc.right - rc.left), std::max<LONG>(1, rc.bottom - rc.top));
-        if (SUCCEEDED(d2d->CreateHwndRenderTarget(D2D1::RenderTargetProperties(), D2D1::HwndRenderTargetProperties(hwnd, sz), &rt))) {
+        D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
+            D2D1_RENDER_TARGET_TYPE_DEFAULT,
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE));
+        if (SUCCEEDED(d2d->CreateDCRenderTarget(&props, &rt))) {
             float dpi = (float)GetDpiForWindow(hwnd);
             rt->SetDpi(dpi, dpi);
             rt->CreateSolidColorBrush(th.text, &brush);
         }
     }
 
-    void paint() {
+    void paint(HDC windowHdc) {
         ensureRT();
         if (!rt || !brush) return;
+        RECT rc{};
+        GetClientRect(hwnd, &rc);
+        int pw = rc.right - rc.left, ph = rc.bottom - rc.top;
+        if (pw <= 0 || ph <= 0) return;
+        if (!memDc || bufW != pw || bufH != ph) {
+            releaseBuf();
+            memDc = CreateCompatibleDC(windowHdc);
+            BITMAPINFO bmi{};
+            bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+            bmi.bmiHeader.biWidth = pw; bmi.bmiHeader.biHeight = -ph;
+            bmi.bmiHeader.biPlanes = 1; bmi.bmiHeader.biBitCount = 32;
+            bmi.bmiHeader.biCompression = BI_RGB;
+            void* bits = nullptr;
+            memBmp = CreateDIBSection(windowHdc, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
+            if (memBmp) oldBmp = (HBITMAP)SelectObject(memDc, memBmp);
+            bufW = pw; bufH = ph;
+        }
+        if (FAILED(rt->BindDC(memDc, &rc))) return;
         D2DCanvas cv{ d2d, dwrite, rt.Get(), brush.Get() };
         float W = 540.0f, H = 412.0f;
 
@@ -573,7 +675,9 @@ struct ImportDlgState {
         cv.fillRound(rcBtnOk, 6, ptInRectF(rcBtnOk, mx, my) ? th.primaryHover : th.primary);
         cv.text(L"校验并入库", rcBtnOk, fonts.ui12Bold.Get(), hexColor(0xFFFFFF), DWRITE_TEXT_ALIGNMENT_CENTER);
 
-        if (rt->EndDraw() == D2DERR_RECREATE_TARGET) { rt.Reset(); brush.Reset(); }
+        HRESULT hrEnd = rt->EndDraw();
+        if (hrEnd == D2DERR_RECREATE_TARGET) { rt.Reset(); brush.Reset(); }
+        else if (SUCCEEDED(hrEnd)) { BitBlt(windowHdc, 0, 0, pw, ph, memDc, 0, 0, SRCCOPY); }
     }
 
     void onClick(float x, float y) {
@@ -643,8 +747,8 @@ LRESULT CALLBACK importDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         case WM_PAINT: {
             PAINTSTRUCT ps;
-            BeginPaint(hwnd, &ps);
-            if (st) st->paint();
+            HDC hdc = BeginPaint(hwnd, &ps);
+            if (st) st->paint(hdc);
             EndPaint(hwnd, &ps);
             return 0;
         }
@@ -653,7 +757,11 @@ LRESULT CALLBACK importDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (st) {
                 st->mx = (float)(short)LOWORD(lp) / st->dpiScale;
                 st->my = (float)(short)HIWORD(lp) / st->dpiScale;
-                InvalidateRect(hwnd, nullptr, FALSE);
+                int hk = st->hoverKey(st->mx, st->my);
+                if (hk != st->lastHover) {
+                    st->lastHover = hk;
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                }
             }
             return 0;
         case WM_LBUTTONDOWN:
@@ -676,6 +784,7 @@ LRESULT CALLBACK importDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         case WM_DESTROY:
             if (st) {
+                st->releaseBuf();
                 if (st->hFontEdit) DeleteObject(st->hFontEdit);
                 if (st->hBrushEdit) DeleteObject(st->hBrushEdit);
             }
@@ -733,7 +842,7 @@ bool showSettingsDialog(HWND parent, ID2D1Factory* d2d, IDWriteFactory* dwrite, 
     int y = pr.top + ((pr.bottom - pr.top) - pxH) / 2;
 
     HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, L"52KouQing_SettingsDlg", L"设置",
-        WS_POPUP | WS_BORDER, x, y, pxW, pxH, parent, nullptr, GetModuleHandleW(nullptr), &st);
+        WS_POPUP | WS_BORDER | WS_CLIPCHILDREN, x, y, pxW, pxH, parent, nullptr, GetModuleHandleW(nullptr), &st);
     if (!dlg) return false;
 
     runModalLoop(parent, dlg, st.done);
@@ -773,7 +882,7 @@ ImportOutcome showImportDialog(HWND parent, ID2D1Factory* d2d, IDWriteFactory* d
     int y = pr.top + ((pr.bottom - pr.top) - pxH) / 2;
 
     HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, L"52KouQing_ImportDlg", L"导入 / 粘贴简谱",
-        WS_POPUP | WS_BORDER, x, y, pxW, pxH, parent, nullptr, GetModuleHandleW(nullptr), &st);
+        WS_POPUP | WS_BORDER | WS_CLIPCHILDREN, x, y, pxW, pxH, parent, nullptr, GetModuleHandleW(nullptr), &st);
     if (!dlg) return {};
 
     runModalLoop(parent, dlg, st.done);

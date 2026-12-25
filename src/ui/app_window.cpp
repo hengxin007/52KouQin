@@ -20,8 +20,38 @@ AppWindow::~AppWindow() {
     hotkeyPoller_.stop();
     audition_.stop();
     player_.stopAndJoin();
+    releaseBackbuffer();
     if (hSearchFont_) DeleteObject(hSearchFont_);
     if (hSearchBrush_) DeleteObject(hSearchBrush_);
+}
+
+void AppWindow::releaseBackbuffer() {
+    if (memDc_) {
+        if (oldBmp_) { SelectObject(memDc_, oldBmp_); oldBmp_ = nullptr; }
+        if (memBmp_) { DeleteObject(memBmp_); memBmp_ = nullptr; }
+        DeleteDC(memDc_);
+        memDc_ = nullptr;
+    }
+    bufW_ = bufH_ = 0;
+}
+
+void AppWindow::ensureBackbuffer(HDC refHdc, int w, int h) {
+    if (w <= 0 || h <= 0) return;
+    if (memDc_ && bufW_ == w && bufH_ == h) return;
+    releaseBackbuffer();
+    memDc_ = CreateCompatibleDC(refHdc);
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = w;
+    bmi.bmiHeader.biHeight = -h;
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+    void* bits = nullptr;
+    memBmp_ = CreateDIBSection(refHdc, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (memBmp_) oldBmp_ = (HBITMAP)SelectObject(memDc_, memBmp_);
+    bufW_ = w;
+    bufH_ = h;
 }
 
 void AppWindow::initD2D() {
@@ -33,11 +63,11 @@ void AppWindow::initD2D() {
 
 void AppWindow::ensureRT() {
     if (rt_ || !hwnd_ || !d2d_) return;
-    RECT rc{};
-    GetClientRect(hwnd_, &rc);
-    auto sz = D2D1::SizeU(std::max<LONG>(1, rc.right - rc.left), std::max<LONG>(1, rc.bottom - rc.top));
-    if (SUCCEEDED(d2d_->CreateHwndRenderTarget(D2D1::RenderTargetProperties(),
-                                               D2D1::HwndRenderTargetProperties(hwnd_, sz), &rt_))) {
+    D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
+        D2D1_RENDER_TARGET_TYPE_DEFAULT,
+        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE),
+        0, 0, D2D1_RENDER_TARGET_USAGE_NONE, D2D1_FEATURE_LEVEL_DEFAULT);
+    if (SUCCEEDED(d2d_->CreateDCRenderTarget(&props, &rt_))) {
         float dpi = (float)GetDpiForWindow(hwnd_);
         rt_->SetDpi(dpi, dpi);
         rt_->CreateSolidColorBrush(th_.text, &brush_);
@@ -90,7 +120,7 @@ bool AppWindow::create(HINSTANCE hInst, int nCmdShow) {
 
     hwnd_ = CreateWindowExW(
         0, MAIN_WND_CLASS, L"52KouQing · 三角洲口琴播放器",
-        WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU,
+        WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU | WS_CLIPCHILDREN,
         x, y, pxW, pxH, nullptr, nullptr, hInst, this);
     if (!hwnd_) return false;
 
@@ -242,9 +272,19 @@ void AppWindow::updateLayout() {
     rcBtnSpeedQuick_ = D2D1::RectF(rcBtnAudition_.left - 70, py + 18, rcBtnAudition_.left - 8, py + 49);
 }
 
-void AppWindow::paint() {
+void AppWindow::paint(HDC windowHdc) {
     ensureRT();
     if (!rt_ || !brush_) return;
+    RECT rcClient{};
+    GetClientRect(hwnd_, &rcClient);
+    int pxW = rcClient.right - rcClient.left;
+    int pxH = rcClient.bottom - rcClient.top;
+    if (pxW <= 0 || pxH <= 0) return;
+
+    ensureBackbuffer(windowHdc, pxW, pxH);
+    if (!memDc_ || !memBmp_) return;
+    if (FAILED(rt_->BindDC(memDc_, &rcClient))) return;
+
     D2DCanvas cv{ d2d_.Get(), dwrite_.Get(), rt_.Get(), brush_.Get() };
     const auto& th = th_;
 
@@ -652,9 +692,13 @@ void AppWindow::paint() {
                 fonts_.ui12.Get(), tc, DWRITE_TEXT_ALIGNMENT_CENTER);
     }
 
-    if (rt_->EndDraw() == D2DERR_RECREATE_TARGET) {
+    HRESULT hrEnd = rt_->EndDraw();
+    if (hrEnd == D2DERR_RECREATE_TARGET) {
         rt_.Reset();
         brush_.Reset();
+    } else if (SUCCEEDED(hrEnd)) {
+        // WS_CLIPCHILDREN clips out hSearchEdit_ at BitBlt time -> ZERO Edit placeholder flicker!
+        BitBlt(windowHdc, 0, 0, pxW, pxH, memDc_, 0, 0, SRCCOPY);
     }
 }
 
@@ -892,6 +936,36 @@ void AppWindow::onLeftDown(float x, float y) {
     }
 }
 
+int AppWindow::hitTestHoverKey(float x, float y) const {
+    if (ptInRectF(rcCapClose_, x, y)) return 1;
+    if (ptInRectF(rcCapMax_, x, y)) return 2;
+    if (ptInRectF(rcCapMin_, x, y)) return 3;
+    if (ptInRectF(rcBtnSettings_, x, y)) return 4;
+    if (ptInRectF(rcBtnTheme_, x, y)) return 5;
+    if (ptInRectF(rcDropTranspose_, x, y)) return 6;
+    if (ptInRectF(rcSpeedMinus_, x, y)) return 7;
+    if (ptInRectF(rcSpeedPlus_, x, y)) return 8;
+    if (ptInRectF(rcChkHalf_, x, y)) return 9;
+    if (ptInRectF(rcChkLoop_, x, y)) return 10;
+    if (ptInRectF(rcBtnImport_, x, y)) return 11;
+    if (ptInRectF(rcBtnPaste_, x, y)) return 12;
+    if (ptInRectF(rcBtnRefresh_, x, y)) return 13;
+    if (ptInRectF(rcBtnFolder_, x, y)) return 14;
+    if (ptInRectF(rcBtnPrev_, x, y)) return 15;
+    if (ptInRectF(rcBtnPlay_, x, y)) return 16;
+    if (ptInRectF(rcBtnStop_, x, y)) return 17;
+    if (ptInRectF(rcBtnNext_, x, y)) return 18;
+    if (ptInRectF(rcBtnSpeedQuick_, x, y)) return 19;
+    if (ptInRectF(rcBtnAudition_, x, y)) return 20;
+    if (ptInRectF(rcTableViewport_, x, y)) {
+        for (size_t i = 0; i < rowHits_.size(); ++i) {
+            if (ptInRectF(rowHits_[i].audBtnRect, x, y)) return 2000 + (int)i;
+            if (ptInRectF(rowHits_[i].rowRect, x, y)) return 1000 + (int)i;
+        }
+    }
+    return 0;
+}
+
 void AppWindow::onMouseWheel(int delta) {
     listScrollY_ -= (delta / 120.0f) * 44.0f;
     InvalidateRect(hwnd_, nullptr, FALSE);
@@ -996,9 +1070,6 @@ LRESULT AppWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
             break;
 
         case WM_SIZE:
-            if (rt_) {
-                rt_->Resize(D2D1::SizeU(std::max<UINT>(1, LOWORD(lp)), std::max<UINT>(1, HIWORD(lp))));
-            }
             updateLayout();
             InvalidateRect(hwnd_, nullptr, FALSE);
             return 0;
@@ -1016,10 +1087,30 @@ LRESULT AppWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
 
-        case WM_MOUSEMOVE:
+        case WM_MOUSEMOVE: {
+            if (!trackingMouse_) {
+                TRACKMOUSEEVENT tme{ sizeof(tme), TME_LEAVE, hwnd_, 0 };
+                TrackMouseEvent(&tme);
+                trackingMouse_ = true;
+            }
             mx_ = (float)GET_X_LPARAM(lp) / dpiScale_;
             my_ = (float)GET_Y_LPARAM(lp) / dpiScale_;
-            InvalidateRect(hwnd_, nullptr, FALSE);
+            int hk = hitTestHoverKey(mx_, my_);
+            if (hk != lastHoverKey_) {
+                lastHoverKey_ = hk;
+                InvalidateRect(hwnd_, nullptr, FALSE);
+            }
+            return 0;
+        }
+
+        case WM_MOUSELEAVE:
+            trackingMouse_ = false;
+            mx_ = -1.0f;
+            my_ = -1.0f;
+            if (lastHoverKey_ != 0) {
+                lastHoverKey_ = 0;
+                InvalidateRect(hwnd_, nullptr, FALSE);
+            }
             return 0;
 
         case WM_LBUTTONDOWN:
@@ -1032,8 +1123,8 @@ LRESULT AppWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
 
         case WM_PAINT: {
             PAINTSTRUCT ps;
-            BeginPaint(hwnd_, &ps);
-            paint();
+            HDC hdc = BeginPaint(hwnd_, &ps);
+            paint(hdc);
             EndPaint(hwnd_, &ps);
             return 0;
         }

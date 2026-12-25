@@ -69,7 +69,7 @@ struct D2DFonts {
 struct D2DCanvas {
     ID2D1Factory* factory = nullptr;
     IDWriteFactory* dwrite = nullptr;
-    ID2D1HwndRenderTarget* rt = nullptr;
+    ID2D1RenderTarget* rt = nullptr;
     ID2D1SolidColorBrush* brush = nullptr;
 
     void fillRect(D2D1_RECT_F r, D2D1_COLOR_F c) {
