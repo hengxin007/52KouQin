@@ -2,6 +2,7 @@ package app
 
 import (
 	"image/png"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -31,13 +32,29 @@ func saveTesterPNG(t *testing.T, tt *ui.Tester, path string) {
 	}
 }
 
+func TestTypeScaleCrispnessFloor(t *testing.T) {
+	ts100 := ResolveTypeScale(1.0)
+	if ts100.Hero != 29 || ts100.Body != 14.5 || ts100.Control != 13.5 || ts100.Caption != 12.5 {
+		t.Fatalf("unexpected 100%% TypeScale: %+v", ts100)
+	}
+	ts90 := ResolveTypeScale(0.9)
+	if ts90.Caption < 12.0 || ts90.Control < 13.0 || ts90.Body < 13.5 {
+		t.Fatalf("90%% TypeScale violated floor: %+v", ts90)
+	}
+	ts125 := ResolveTypeScale(1.25)
+	if ts125.Hero <= ts100.Hero || ts125.Body <= ts100.Body {
+		t.Fatalf("125%% TypeScale should scale up: %+v", ts125)
+	}
+}
+
 func TestKanoUINavigationAndInteractions(t *testing.T) {
-	store := core.NewLibraryStore(t.TempDir())
+	dir := t.TempDir()
+	store := core.NewLibraryStore(dir)
 	store.LoadAll()
 	a := New(store, "")
 	defer a.Shutdown()
 
-	tt := ui.NewTester(a.View, 980, 660)
+	tt := ui.NewTester(a.View, 1060, 720)
 	tt.Advance(250 * time.Millisecond)
 
 	capture := os.Getenv("CAPTURE_DOCS_SHOTS") == "1"
@@ -85,12 +102,31 @@ func TestKanoUINavigationAndInteractions(t *testing.T) {
 		t.Fatalf("click Settings rail failed: %v", err)
 	}
 	tt.Advance(250 * time.Millisecond)
-	if !tt.HasText("强调色风格") || !tt.HasText("全局热键") {
-		t.Fatalf("expected Settings view")
+	if !tt.HasText("强调色风格") || !tt.HasText("界面缩放 / 字号密度") || !tt.HasText("全局热键") {
+		t.Fatalf("expected Settings view with UI scale option")
 	}
 	if capture {
 		saveTesterPNG(t, tt, filepath.Join(docsDir, "screenshot-settings.png"))
 	}
+
+	// Test clicking 110% UI scale & persistence
+	if err := tt.Click("界面缩放 110%"); err != nil {
+		t.Fatalf("click UI scale 110%% failed: %v", err)
+	}
+	tt.Advance(120 * time.Millisecond)
+	if math.Abs(a.uiScale.Peek()-1.10) > 0.001 {
+		t.Fatalf("expected uiScale 1.10, got %v", a.uiScale.Peek())
+	}
+	reloaded := core.NewLibraryStore(dir)
+	reloaded.LoadAll()
+	if math.Abs(reloaded.Settings.UIScale-1.10) > 0.001 {
+		t.Fatalf("expected persisted uiScale 1.10, got %v", reloaded.Settings.UIScale)
+	}
+	// Restore 100% before capturing Dark & Command Palette
+	if err := tt.Click("界面缩放 100%"); err != nil {
+		t.Fatalf("click UI scale 100%% failed: %v", err)
+	}
+	tt.Advance(120 * time.Millisecond)
 
 	// Switch back to Library & verify Dark Mode rendering
 	if err := tt.Click("曲库演奏"); err != nil {

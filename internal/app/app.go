@@ -54,6 +54,7 @@ type App struct {
 	searchQuery  *ui.Signal[string]
 	darkTheme    *ui.Signal[bool]
 	accentPreset *ui.Signal[string]
+	uiScale      *ui.Signal[float64]
 	speed        *ui.Signal[float64]
 	transposeStr *ui.Signal[string]
 	halfStep     *ui.Signal[bool]
@@ -84,6 +85,10 @@ func New(store *core.LibraryStore, startupWarning string) *App {
 	if accent == "" {
 		accent = "mono"
 	}
+	scale := st.UIScale
+	if scale <= 0 {
+		scale = 1.0
+	}
 
 	return &App{
 		Store:         store,
@@ -99,6 +104,7 @@ func New(store *core.LibraryStore, startupWarning string) *App {
 		searchQuery:   ui.NewSignal(""),
 		darkTheme:     ui.NewSignal(st.DarkTheme),
 		accentPreset:  ui.NewSignal(accent),
+		uiScale:       ui.NewSignal(scale),
 		speed:         ui.NewSignal(st.Speed),
 		transposeStr:  ui.NewSignal(transposeToKey(st.Transpose)),
 		halfStep:      ui.NewSignal(st.HalfStep),
@@ -127,6 +133,21 @@ func (a *App) Shutdown() {
 	a.Hotkeys.Stop()
 	a.Player.StopAndJoin()
 	a.Audition.Stop()
+}
+
+// Reactive Multi-DPI TypeScale accessors (never < 12.5 DIP at 100%).
+func (a *App) ts() TypeScale      { return ResolveTypeScale(a.uiScale.Get()) }
+func (a *App) fsHero() float32    { return a.ts().Hero }
+func (a *App) fsTitle() float32   { return a.ts().Title }
+func (a *App) fsBody() float32    { return a.ts().Body }
+func (a *App) fsControl() float32 { return a.ts().Control }
+func (a *App) fsCaption() float32 { return a.ts().Caption }
+func (a *App) rowHeight() s.Length {
+	return s.Px(float32(math.Round(float64(kanoTableRowH) * a.uiScale.Get())))
+}
+func (a *App) rowIndicatorTop() s.Length {
+	h := math.Round(float64(kanoTableRowH) * a.uiScale.Get())
+	return s.Px(float32(math.Round((h - 22) / 2)))
 }
 
 func transposeToKey(t int) string {
@@ -216,6 +237,7 @@ func (a *App) persistSettings() {
 	a.Store.Settings = core.AppSettings{
 		DarkTheme:    a.darkTheme.Peek(),
 		AccentPreset: a.accentPreset.Peek(),
+		UIScale:      a.uiScale.Peek(),
 		Speed:        a.speed.Peek(),
 		Transpose:    keyToTranspose(a.transposeStr.Peek()),
 		HalfStep:     a.halfStep.Peek(),
@@ -232,7 +254,7 @@ func (a *App) applyThemes() {
 	if a.ctx == nil {
 		return
 	}
-	lt, dk := buildKanoThemes(a.accentPreset.Peek())
+	lt, dk := buildKanoThemes(a.accentPreset.Peek(), a.uiScale.Peek())
 	a.ctx.SetThemes(lt, dk)
 }
 
@@ -249,6 +271,18 @@ func (a *App) toggleTheme() {
 
 func (a *App) setAccent(id string) {
 	a.accentPreset.Set(id)
+	a.applyThemes()
+	a.persistSettings()
+}
+
+func (a *App) setUIScale(scale float64) {
+	if scale < 0.90 {
+		scale = 0.90
+	}
+	if scale > 1.25 {
+		scale = 1.25
+	}
+	a.uiScale.Set(scale)
 	a.applyThemes()
 	a.persistSettings()
 }
@@ -529,7 +563,7 @@ func (a *App) View() {
 
 	// 1. Outer Shell (#f3f3f5 light / #131315 dark)
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(colShell)).Children(func() {
-		// 2. Frameless 40px TitleBar with centered Ctrl+K command trigger
+		// 2. Frameless 44px TitleBar with centered 32px Ctrl+K command trigger
 		a.buildTitleBar()
 
 		// 3. Body: 58px Left Rail + Rounded Inner Workspace Canvas
@@ -566,7 +600,7 @@ func (a *App) View() {
 					})
 				})
 
-				// Persistent Minimalist Player Dock
+				// Persistent Minimalist Player Dock (74px)
 				a.buildPlayerDock(activePlan)
 			})
 		})
@@ -578,9 +612,9 @@ func (a *App) View() {
 
 func (a *App) buildTitleBar() {
 	utilBtn := s.Of(
-		s.Width(28),
-		s.Height(28),
-		s.Radius(7),
+		s.Width(32),
+		s.Height(32),
+		s.Radius(8),
 		s.Padding(0),
 		s.Align(s.Center),
 		s.Justify(s.Center),
@@ -592,7 +626,7 @@ func (a *App) buildTitleBar() {
 	)
 
 	winCtrl := s.Of(
-		s.Width(40),
+		s.Width(44),
 		s.Height(kanoTitleBarH),
 		s.Radius(0),
 		s.Padding(0),
@@ -622,11 +656,11 @@ func (a *App) buildTitleBar() {
 			s.Grow(1),
 			s.Height(s.Fill),
 			s.Align(s.Center),
-			s.Gap(8),
+			s.Gap(9),
 		).Children(func() {
-			ui.Icon(svgHarmonicaMark).Style(s.Width(17), s.Height(17), s.TextColor(colTextBase), s.NoShrink(true))
+			ui.Icon(svgHarmonicaMark).Style(s.Width(19), s.Height(19), s.TextColor(colTextBase), s.NoShrink(true))
 			ui.Text("52KouQing").Style(
-				s.FontSize(13),
+				s.FontSize(a.fsBody),
 				s.FontWeight(s.Semibold),
 				s.LetterSpacing(-0.2),
 				s.TextColor(colTextBase),
@@ -634,20 +668,20 @@ func (a *App) buildTitleBar() {
 			)
 		})
 
-		// Center Kano 28px Ctrl+K command & search trigger pill
+		// Center Kano 32px Ctrl+K command & search trigger pill
 		ui.ButtonBase().
 			Label("快捷搜索与命令 (Ctrl+K)").
 			Tooltip("搜索曲目或执行快捷操作 (Ctrl+K)").
 			Style(
-				s.Width(316),
+				s.Width(368),
 				s.Height(kanoControlXS),
-				s.Padding(0, 8, 0, 10),
+				s.Padding(0, 8, 0, 12),
 				s.Radius(8),
 				s.Align(s.Center),
 				s.Justify(s.SpaceBetween),
 				s.Background(colWorkspace),
 				s.BorderWidth(1),
-				s.BorderColor(colBorder),
+				s.BorderColor(colBorderCtrl),
 				s.Cursor(s.CursorPointer),
 				s.Hover(s.BorderColor(colBorderHover)),
 				animMicro,
@@ -657,19 +691,25 @@ func (a *App) buildTitleBar() {
 				a.cmdOpen.Set(true)
 			}).
 			Children(func() {
-				ui.Row().Style(s.Align(s.Center), s.Gap(7)).Children(func() {
-					ui.Icon(svgSearch).Style(s.Width(13), s.Height(13), s.TextColor(colTextMuted))
-					ui.Text("搜索曲目、跳转或执行命令…").Style(s.FontSize(12), s.TextColor(colTextMuted), s.NoWrap(true))
+				ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+					ui.Icon(svgSearch).Style(s.Width(14), s.Height(14), s.TextColor(colTextSec))
+					ui.Text("搜索曲目、跳转或执行命令…").Style(
+						s.FontSize(a.fsControl),
+						s.FontWeight(s.Medium),
+						s.TextColor(colTextMuted),
+						s.NoWrap(true),
+					)
 				})
 				ui.Text("Ctrl+K").Style(
 					s.Font(fontMono),
-					s.FontSize(10.5),
+					s.FontSize(a.fsCaption),
+					s.FontWeight(s.Medium),
 					s.TextColor(colTextSec),
 					s.Background(colSubtle),
 					s.BorderWidth(1),
 					s.BorderColor(colBorderLight),
 					s.Radius(5),
-					s.Padding(1, 6),
+					s.Padding(1, 7),
 					s.NoWrap(true),
 				)
 			})
@@ -685,9 +725,9 @@ func (a *App) buildTitleBar() {
 				OnClick(a.toggleTheme).
 				Children(func() {
 					ui.Show(a.darkTheme, func() {
-						ui.Icon(svgSun).Style(s.Width(14), s.Height(14))
+						ui.Icon(svgSun).Style(s.Width(16), s.Height(16))
 					}, func() {
-						ui.Icon(svgMoon).Style(s.Width(14), s.Height(14))
+						ui.Icon(svgMoon).Style(s.Width(16), s.Height(16))
 					})
 				})
 		})
@@ -698,7 +738,7 @@ func (a *App) buildTitleBar() {
 				a.win.Minimize()
 			}
 		}).Children(func() {
-			ui.Icon(svgMin).Style(s.Width(10), s.Height(10))
+			ui.Icon(svgMin).Style(s.Width(11), s.Height(11))
 		})
 
 		ui.ButtonBase().Label("最大化").MaximizeButton().Style(winCtrl).OnClick(func() {
@@ -711,7 +751,7 @@ func (a *App) buildTitleBar() {
 				a.win.Maximize()
 			}
 		}).Children(func() {
-			ui.Icon(svgMax).Style(s.Width(9.5), s.Height(9.5))
+			ui.Icon(svgMax).Style(s.Width(10), s.Height(10))
 		})
 
 		ui.ButtonBase().Label("关闭").Style(winClose).OnClick(func() {
@@ -719,7 +759,7 @@ func (a *App) buildTitleBar() {
 				a.win.Close()
 			}
 		}).Children(func() {
-			ui.Icon(svgClose).Style(s.Width(9.5), s.Height(9.5))
+			ui.Icon(svgClose).Style(s.Width(10), s.Height(10))
 		})
 	})
 }
@@ -738,7 +778,7 @@ func (a *App) buildNavRail() {
 			s.Background(s.Transparent),
 			s.BorderWidth(1),
 			s.BorderColor(s.Transparent),
-			s.TextColor(colTextMuted),
+			s.TextColor(colTextSec),
 			s.Cursor(s.CursorPointer),
 			s.Hover(s.Background(colHover), s.TextColor(colTextBase)),
 			s.Pressed(s.Background(colPressed)),
@@ -783,7 +823,7 @@ func (a *App) buildNavRail() {
 					a.activeTab.Set(tab)
 				}).
 				Children(func() {
-					ui.Icon(icon).Style(s.Width(18), s.Height(18))
+					ui.Icon(icon).Style(s.Width(19), s.Height(19))
 				})
 		})
 	}
@@ -793,8 +833,8 @@ func (a *App) buildNavRail() {
 		s.NoShrink(true),
 		s.Height(s.Fill),
 		s.Align(s.Center),
-		s.Padding(8, 0, 12, 0),
-		s.Gap(4),
+		s.Padding(8, 0, 14, 0),
+		s.Gap(5),
 	).Children(func() {
 		railSlot(TabLibrary, svgNavLibrary, "曲库演奏")
 		railSlot(TabImport, svgNavImport, "导入与粘贴简谱")
@@ -845,10 +885,10 @@ func (a *App) buildLibraryView(activePlan *ui.Memo[core.RenderResult]) {
 
 	pillTab := func(kind FilterKind, label string) {
 		base := s.Of(
-			s.Height(26),
-			s.Padding(0, 12),
-			s.Radius(6),
-			s.FontSize(12),
+			s.Height(28),
+			s.Padding(0, 13),
+			s.Radius(7),
+			s.FontSize(a.fsControl),
 			s.FontWeight(s.Medium),
 			s.Background(s.Transparent),
 			s.TextColor(colTextSec),
@@ -871,16 +911,16 @@ func (a *App) buildLibraryView(activePlan *ui.Memo[core.RenderResult]) {
 	ui.Column().Style(
 		s.Width(s.Fill),
 		s.Height(s.Fill),
-		s.Padding(18, 24, 12, 24),
-		s.Gap(13),
+		s.Padding(20, 26, 16, 26),
+		s.Gap(15),
 		animViewEnter,
 	).Children(func() {
-		// 1. Editorial Serif Hero Header + Kano Status Pill
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(12)).Children(func() {
-			ui.Column().Style(s.Gap(4), s.MinWidth(0), s.Grow(1)).Children(func() {
+		// 1. Editorial Serif Hero Header (29 SemiBold) + Kano Status Pill
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(14)).Children(func() {
+			ui.Column().Style(s.Gap(5), s.MinWidth(0), s.Grow(1)).Children(func() {
 				ui.Text("三角洲口琴").Style(
 					s.Font(fontDisplaySerif),
-					s.FontSize(25),
+					s.FontSize(a.fsHero),
 					s.FontWeight(s.Semibold),
 					s.LetterSpacing(-0.4),
 					s.TextColor(colTextBase),
@@ -919,17 +959,17 @@ func (a *App) buildLibraryView(activePlan *ui.Memo[core.RenderResult]) {
 						transposeShort(keyToTranspose(a.transposeStr.Get())),
 						modText,
 					)
-				}).Style(s.FontSize(12), s.TextColor(colTextMuted), s.SingleLine(true))
+				}).Style(s.FontSize(a.fsCaption), s.TextColor(colTextSec), s.SingleLine(true))
 			})
 
-			// Compact Kano Status Pill (with non-intrusive risk tooltip)
+			// Compact Kano Status Pill
 			ui.Row().
 				Tooltip("自动按键可能违反游戏规则，请勿在对局中使用。本程序仅通过标准 SendInput 发键，不读写游戏内存。").
 				Style(
 					s.Align(s.Center),
 					s.Gap(7),
-					s.Height(28),
-					s.Padding(0, 12),
+					s.Height(30),
+					s.Padding(0, 13),
 					s.Radius(999),
 					s.Background(colSubtle),
 					s.BorderWidth(1),
@@ -938,7 +978,7 @@ func (a *App) buildLibraryView(activePlan *ui.Memo[core.RenderResult]) {
 				).
 				Children(func() {
 					ui.Box().Style(
-						s.Width(7), s.Height(7), s.Radius(999), s.NoShrink(true),
+						s.Width(8), s.Height(8), s.Radius(999), s.NoShrink(true),
 						s.Background(func() s.Color {
 							if a.auditionID.Get() != "" {
 								return colDotRunning
@@ -977,17 +1017,16 @@ func (a *App) buildLibraryView(activePlan *ui.Memo[core.RenderResult]) {
 							}
 							return fmt.Sprintf("就绪 · %s 开始", hk.PlayPause)
 						}
-					}).Style(s.FontSize(12), s.TextColor(colTextSec), s.NoWrap(true))
+					}).Style(s.FontSize(a.fsCaption), s.FontWeight(s.Medium), s.TextColor(colTextSec), s.NoWrap(true))
 				})
 		})
 
 		// 2. Kano Section Bar: Pill Filter Segmented Control + Compact Tuning + Ink CTA
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(10)).Children(func() {
-			// Left: Recessed pill filter well
 			ui.Row().Style(
 				s.Padding(3),
 				s.Gap(2),
-				s.Radius(9),
+				s.Radius(10),
 				s.Background(colInset),
 				s.Align(s.Center),
 			).Children(func() {
@@ -996,17 +1035,17 @@ func (a *App) buildLibraryView(activePlan *ui.Memo[core.RenderResult]) {
 				pillTab(FilterWithModifiers, "含变调")
 			})
 
-			// Right: Compact transpose + half-step toggle + refresh + Kano monochrome CTA
 			ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
 				ui.SelectNamed(a.transposeStr, []string{"0", "+2", "-2", "+5", "-5"}, transposeLabel).
 					Label("调性移调").
-					Style(s.Width(96), s.Height(kanoControlSM), s.FontSize(12))
+					Style(s.Width(104), s.Height(kanoControlSM), s.FontSize(a.fsControl), s.FontWeight(s.Medium))
 
 				halfPillBase := s.Of(
 					s.Height(kanoControlSM),
-					s.Padding(0, 11),
+					s.Padding(0, 12),
 					s.Radius(8),
-					s.FontSize(12),
+					s.FontSize(a.fsControl),
+					s.FontWeight(s.Medium),
 					s.Background(colSubtle),
 					s.BorderWidth(1),
 					s.BorderColor(colBorder),
@@ -1019,7 +1058,6 @@ func (a *App) buildLibraryView(activePlan *ui.Memo[core.RenderResult]) {
 					s.Background(colSelected),
 					s.BorderColor(colBorderHover),
 					s.TextColor(colTextBase),
-					s.FontWeight(s.Medium),
 				)
 				ui.ButtonBase().
 					Label("允许半音").
@@ -1048,15 +1086,15 @@ func (a *App) buildLibraryView(activePlan *ui.Memo[core.RenderResult]) {
 					).
 					OnClick(a.refreshSongsFolder).
 					Children(func() {
-						ui.Icon(svgRefresh).Style(s.Width(14), s.Height(14))
+						ui.Icon(svgRefresh).Style(s.Width(15), s.Height(15))
 					})
 
 				ui.PrimaryButton("＋ 导入曲谱").
 					Style(
 						s.Height(kanoControlSM),
-						s.Padding(0, 14),
+						s.Padding(0, 16),
 						s.Radius(8),
-						s.FontSize(12.5),
+						s.FontSize(a.fsControl),
 						s.FontWeight(s.Medium),
 						animMicro,
 					).
@@ -1064,7 +1102,7 @@ func (a *App) buildLibraryView(activePlan *ui.Memo[core.RenderResult]) {
 			})
 		})
 
-		// 3. Main Minimalist Track Container Card (14px radius, 1px hairline border)
+		// 3. Main Minimalist Track Container Card (14px radius, 45px calibrated rows)
 		ui.Column().Style(
 			s.Width(s.Fill),
 			s.Grow(1),
@@ -1075,53 +1113,40 @@ func (a *App) buildLibraryView(activePlan *ui.Memo[core.RenderResult]) {
 			s.Background(colWorkspace),
 			s.Overflow(s.Clip),
 		).Children(func() {
-			// Table header
+			// Table header (36px, >= 12.5 DIP Medium)
 			ui.Row().Style(
 				s.Width(s.Fill),
-				s.Height(33),
+				s.Height(36),
 				s.Padding(0, 16),
 				s.Align(s.Center),
 				s.Background(colSubtle),
 				s.BorderWidth(0, 0, 1, 0),
 				s.BorderColor(colBorderLight),
 			).Children(func() {
-				hdr := s.Of(s.FontSize(11.5), s.FontWeight(s.Medium), s.TextColor(colTextMuted))
-				ui.Text("#").Style(hdr, s.Width(34))
+				hdr := s.Of(s.FontSize(a.fsCaption), s.FontWeight(s.Medium), s.TextColor(colTextSec))
+				ui.Text("#").Style(hdr, s.Width(38))
 				ui.Text("曲目名称").Style(hdr, s.Grow(1))
-				ui.Text("调式 · BPM").Style(hdr, s.Width(96))
-				ui.Text("变调键").Style(hdr, s.Width(128))
-				ui.Text("时长").Style(hdr, s.Width(58), s.Padding(0, 10, 0, 0), s.TextAlign(s.End))
-				ui.Text("试听").Style(hdr, s.Width(44), s.TextAlign(s.Center))
+				ui.Text("调式 · BPM").Style(hdr, s.Width(108))
+				ui.Text("变调键").Style(hdr, s.Width(148))
+				ui.Text("时长").Style(hdr, s.Width(68), s.Padding(0, 10, 0, 0), s.TextAlign(s.End))
+				ui.Text("试听").Style(hdr, s.Width(48), s.TextAlign(s.Center))
 			})
 
-			// Scrollable rows
+			// Scrollable rows (45px base height, scaled with uiScale)
 			ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
 				ui.Show(func() bool { return len(visibleRows.Get()) == 0 }, func() {
-					ui.Column().Style(s.Width(s.Fill), s.Padding(42, 16), s.Align(s.Center), s.Gap(6)).Children(func() {
-						ui.Text("当前筛选下暂无曲目").Style(s.FontSize(13.5), s.FontWeight(s.Medium), s.TextColor(colTextSec))
-						ui.Text("切换上方筛选条件，或按 Ctrl+K 搜索全部曲库。").Style(s.FontSize(12), s.TextColor(colTextMuted))
+					ui.Column().Style(s.Width(s.Fill), s.Padding(44, 16), s.Align(s.Center), s.Gap(6)).Children(func() {
+						ui.Text("当前筛选下暂无曲目").Style(s.FontSize(a.fsBody), s.FontWeight(s.Medium), s.TextColor(colTextSec))
+						ui.Text("切换上方筛选条件，或按 Ctrl+K 搜索全部曲库。").Style(s.FontSize(a.fsCaption), s.TextColor(colTextMuted))
 					})
 				}, func() {
 					ui.For(visibleRows, func(r songRow) string { return r.song.ID }, func(r songRow) {
 						song := r.song
 						plan := r.plan
 
-						rowBase := s.Of(
-							s.Width(s.Fill),
-							s.Height(43),
-							s.Padding(0, 16, 0, 13),
-							s.Align(s.Center),
-							s.Background(colWorkspace),
-							s.BorderWidth(0, 0, 1, 3),
-							s.BorderColor(colBorderLight),
-							s.Cursor(s.CursorPointer),
-							s.Hover(s.Background(colHover)),
-							animMicro,
-						)
-						// Neutral left border by default via wrapper or subtle left indicator
 						rowPlain := s.Of(
 							s.Width(s.Fill),
-							s.Height(40),
+							s.Height(a.rowHeight),
 							s.Padding(0, 16),
 							s.Align(s.Center),
 							s.Position(s.Relative),
@@ -1132,7 +1157,6 @@ func (a *App) buildLibraryView(activePlan *ui.Memo[core.RenderResult]) {
 							s.Hover(s.Background(colHover)),
 							animMicro,
 						)
-						_ = rowBase
 						rowSel := s.Of(
 							s.Background(colSelected),
 							s.Hover(s.Background(colSelected)),
@@ -1142,55 +1166,57 @@ func (a *App) buildLibraryView(activePlan *ui.Memo[core.RenderResult]) {
 							Style(rowPlain, s.When(func() bool { return isSelected.Is(song.ID) }, rowSel)).
 							OnClick(func() { a.selectedID.Set(song.ID) }).
 							Children(func() {
-								// Clean 3px left selection pill vertically centered inside 40px row
+								// Clean 3px left selection pill vertically centered inside row
 								ui.Show(func() bool { return isSelected.Is(song.ID) }, func() {
 									ui.Box().Style(
 										s.Position(s.Absolute),
 										s.Left(0),
-										s.Top(10),
+										s.Top(a.rowIndicatorTop),
 										s.Width(3),
-										s.Height(20),
+										s.Height(22),
 										s.Radius(0, 3, 3, 0),
 										s.Background(s.Palette.Accent),
 									)
 								})
 
-								// Track number (Cascadia Mono)
+								// Track number (Cascadia Mono >= 12.5)
 								ui.Text(fmt.Sprintf("%02d", r.idx+1)).Style(
-									s.Width(34),
+									s.Width(38),
 									s.Font(fontMono),
-									s.FontSize(11.5),
+									s.FontSize(a.fsCaption),
+									s.FontWeight(s.Medium),
 									s.TextColor(colTextMuted),
 									s.When(func() bool { return isSelected.Is(song.ID) }, s.TextColor(colTextBase), s.FontWeight(s.Semibold)),
 								)
 
-								// Song title
+								// Song title (14.5 Medium -> Semibold when selected)
 								ui.Text(song.Title).Style(
 									s.Grow(1),
 									s.MinWidth(0),
 									s.SingleLine(true),
-									s.FontSize(13),
+									s.FontSize(a.fsBody),
+									s.FontWeight(s.Medium),
 									s.TextColor(colTextBase),
 									s.Padding(0, 12, 0, 0),
 									s.When(func() bool { return isSelected.Is(song.ID) }, s.FontWeight(s.Semibold)),
 								)
 
-								// Key & BPM (Cascadia Mono)
+								// Key & BPM (Cascadia Mono >= 12.5)
 								ui.Text(fmt.Sprintf("%s%d · %d", song.Tonic, song.Octave, song.BPM)).Style(
-									s.Width(96),
+									s.Width(108),
 									s.Font(fontMono),
-									s.FontSize(11.5),
-									s.TextColor(colTextMuted),
+									s.FontSize(a.fsCaption),
+									s.TextColor(colTextSec),
 									s.NoWrap(true),
 								)
 
-								// Subtle minimal modifier pills
-								ui.Row().Style(s.Width(128), s.Gap(4), s.Align(s.Center)).Children(func() {
-									tag := s.Of(s.FontSize(11), s.FontWeight(s.Medium), s.Padding(2, 6), s.Radius(5), s.NoWrap(true))
+								// Subtle minimal modifier pills (>= 12.5 Medium)
+								ui.Row().Style(s.Width(148), s.Gap(5), s.Align(s.Center)).Children(func() {
+									tag := s.Of(s.FontSize(a.fsCaption), s.FontWeight(s.Medium), s.Padding(2, 7), s.Radius(5), s.NoWrap(true))
 									if !plan.OK {
 										ui.Text("需调音").Style(tag, s.Background(colTagSharpBg), s.TextColor(colTagSharpFg))
 									} else if plan.LowCount == 0 && plan.SharpCount == 0 && plan.HighCount == 0 {
-										ui.Text("纯键盘").Style(tag, s.Background(colSubtle), s.TextColor(colTextMuted))
+										ui.Text("纯键盘").Style(tag, s.Background(colSubtle), s.TextColor(colTextSec))
 									} else {
 										if plan.LowCount > 0 {
 											ui.Text("左↓").Style(tag, s.Background(colTagLowBg), s.TextColor(colTagLowFg))
@@ -1204,7 +1230,7 @@ func (a *App) buildLibraryView(activePlan *ui.Memo[core.RenderResult]) {
 									}
 								})
 
-								// Tabular duration (Cascadia Mono)
+								// Tabular duration (Cascadia Mono >= 12.5)
 								ui.Text(func() string {
 									if !plan.OK {
 										return "--:--"
@@ -1215,20 +1241,20 @@ func (a *App) buildLibraryView(activePlan *ui.Memo[core.RenderResult]) {
 									}
 									return core.FormatDurationMMSS(plan.TotalDurationSec / spd)
 								}).Style(
-									s.Width(58),
+									s.Width(68),
 									s.Padding(0, 10, 0, 0),
 									s.Font(fontMono),
-									s.FontSize(11.5),
-									s.TextColor(colTextMuted),
+									s.FontSize(a.fsCaption),
+									s.TextColor(colTextSec),
 									s.TextAlign(s.End),
 								)
 
 								// Single audition speaker icon button
-								ui.Row().Style(s.Width(44), s.Justify(s.Center), s.Align(s.Center)).Children(func() {
+								ui.Row().Style(s.Width(48), s.Justify(s.Center), s.Align(s.Center)).Children(func() {
 									audBase := s.Of(
-										s.Width(28), s.Height(28), s.Radius(8), s.Padding(0),
+										s.Width(30), s.Height(30), s.Radius(8), s.Padding(0),
 										s.Align(s.Center), s.Justify(s.Center),
-										s.Background(s.Transparent), s.TextColor(colTextMuted),
+										s.Background(s.Transparent), s.TextColor(colTextSec),
 										s.Hover(s.Background(colInset), s.TextColor(colTextBase)),
 										animMicro,
 									)
@@ -1242,7 +1268,7 @@ func (a *App) buildLibraryView(activePlan *ui.Memo[core.RenderResult]) {
 										Style(audBase, s.When(func() bool { return isAuditioning.Is(song.ID) }, audOn)).
 										OnClick(func() { a.toggleAuditionSong(song) }).
 										Children(func() {
-											ui.Icon(svgSpeaker).Style(s.Width(14), s.Height(14))
+											ui.Icon(svgSpeaker).Style(s.Width(15), s.Height(15))
 										})
 								})
 							})
@@ -1251,8 +1277,8 @@ func (a *App) buildLibraryView(activePlan *ui.Memo[core.RenderResult]) {
 			})
 		})
 
-		// 4. Kano Signature 3-Column Horizontal Utility Cards
-		ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.NoShrink(true)).Children(func() {
+		// 4. Kano Signature 3-Column Horizontal Utility Cards (generous breathing room)
+		ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.NoShrink(true)).Children(func() {
 			a.kanoActionCard(svgKeyboard, "口琴键位", "Z X C V B N M , · 左降 中# 右升", func() {
 				a.activeTab.Set(TabResources)
 			})
@@ -1279,9 +1305,9 @@ func (a *App) kanoActionCardDynamic(icon *ui.SVG, title string, subtitleFn func(
 		Style(
 			s.Grow(1),
 			s.MinWidth(0),
-			s.Padding(10, 12),
-			s.Radius(12),
-			s.Gap(10),
+			s.Padding(12, 14),
+			s.Radius(13),
+			s.Gap(12),
 			s.Align(s.Center),
 			s.Background(colWorkspace),
 			s.BorderWidth(1),
@@ -1293,18 +1319,18 @@ func (a *App) kanoActionCardDynamic(icon *ui.SVG, title string, subtitleFn func(
 		OnClick(onClick).
 		Children(func() {
 			ui.Box().Style(
-				s.Width(30), s.Height(30), s.NoShrink(true),
-				s.Radius(8), s.Background(colSubtle),
+				s.Width(34), s.Height(34), s.NoShrink(true),
+				s.Radius(9), s.Background(colSubtle),
 				s.Align(s.Center), s.Justify(s.Center),
 				s.TextColor(colTextSec),
 			).Children(func() {
-				ui.Icon(icon).Style(s.Width(15), s.Height(15))
+				ui.Icon(icon).Style(s.Width(16), s.Height(16))
 			})
-			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-				ui.Text(title).Style(s.FontSize(12.5), s.FontWeight(s.Medium), s.TextColor(colTextBase), s.SingleLine(true))
-				ui.Text(subtitleFn).Style(s.FontSize(11), s.TextColor(colTextDesc), s.SingleLine(true))
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
+				ui.Text(title).Style(s.FontSize(a.fsBody), s.FontWeight(s.Medium), s.TextColor(colTextBase), s.SingleLine(true))
+				ui.Text(subtitleFn).Style(s.FontSize(a.fsCaption), s.TextColor(colTextMuted), s.SingleLine(true))
 			})
-			ui.Icon(svgChevronRight).Style(s.Width(14), s.Height(14), s.TextColor(colTextMuted), s.NoShrink(true))
+			ui.Icon(svgChevronRight).Style(s.Width(15), s.Height(15), s.TextColor(colTextMuted), s.NoShrink(true))
 		})
 }
 
@@ -1312,50 +1338,49 @@ func (a *App) buildImportView() {
 	ui.Column().Style(
 		s.Width(s.Fill),
 		s.Height(s.Fill),
-		s.Padding(22, 26, 16, 26),
+		s.Padding(22, 26, 18, 26),
 		s.Gap(16),
 		animViewEnter,
 	).Children(func() {
-		// Hero Header
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-			ui.Column().Style(s.Gap(4)).Children(func() {
+			ui.Column().Style(s.Gap(5)).Children(func() {
 				ui.Text("导入与简谱工作台").Style(
-					s.Font(fontDisplaySerif), s.FontSize(24), s.FontWeight(s.Semibold),
+					s.Font(fontDisplaySerif), s.FontSize(a.fsHero), s.FontWeight(s.Semibold),
 					s.LetterSpacing(-0.4), s.TextColor(colTextBase),
 				)
-				ui.Text("支持标准 MIDI (.mid / .midi) 自动提取旋律、数字简谱文本及 JSON 曲库。").Style(s.FontSize(12), s.TextColor(colTextMuted))
+				ui.Text("支持标准 MIDI (.mid / .midi) 自动提取旋律、数字简谱文本及 JSON 曲库。").Style(s.FontSize(a.fsCaption), s.TextColor(colTextSec))
 			})
-			ui.PrimaryButton("选择本地文件…").Style(s.Height(kanoControlSM), s.Padding(0, 14), s.Radius(8), s.FontSize(12.5)).OnClick(a.importFilesDialog)
+			ui.PrimaryButton("选择本地文件…").Style(
+				s.Height(kanoControlSM), s.Padding(0, 16), s.Radius(8), s.FontSize(a.fsControl), s.FontWeight(s.Medium),
+			).OnClick(a.importFilesDialog)
 		})
 
-		// Quick folder action strip
 		ui.Row().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
 			a.kanoActionCard(svgFolder, "打开便携曲谱目录", a.Store.SongsDir(), a.openSongsFolder)
 			a.kanoActionCard(svgRefresh, "扫描目录新增文件", "立即检测 data\\songs\\ 中新放入的曲谱", a.refreshSongsFolder)
 		})
 
-		// Paste Jianpu Card
 		ui.Column().Style(
 			s.Width(s.Fill),
 			s.Grow(1),
 			s.MinHeight(0),
-			s.Padding(16),
-			s.Gap(10),
+			s.Padding(18),
+			s.Gap(12),
 			s.Radius(14),
 			s.Background(colWorkspace),
 			s.BorderWidth(1),
 			s.BorderColor(colBorderLight),
 		).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-				ui.Text("粘贴简谱或 JSON").Style(s.FontSize(13.5), s.FontWeight(s.Semibold), s.TextColor(colTextBase))
+				ui.Text("粘贴简谱或 JSON").Style(s.FontSize(a.fsBody), s.FontWeight(s.Semibold), s.TextColor(colTextBase))
 				ui.Row().Style(s.Gap(8)).Children(func() {
-					ui.Button("填入示例《兰亭序片段》").Style(s.Height(28), s.FontSize(12)).OnClick(func() {
+					ui.Button("填入示例《兰亭序片段》").Style(s.Height(kanoControlXS), s.FontSize(a.fsControl), s.FontWeight(s.Medium)).OnClick(func() {
 						a.pasteText.Set("// 兰亭序片段 · 92 BPM\n" +
 							"6 ^1 ^2 ^3 | ^2:1.5 ^1:0.5 6:2 | 5 6 ^1 ^2 | ^1:1.5 6:0.5 5:2\n" +
 							"3 5 6 ^1 | 6:1.5 5:0.5 3:2 | 2 3 5 6 | 5:2 0:2")
 						a.pasteErr.Set("")
 					})
-					ui.Button("清空").Style(s.Height(28), s.FontSize(12)).OnClick(func() {
+					ui.Button("清空").Style(s.Height(kanoControlXS), s.FontSize(a.fsControl), s.FontWeight(s.Medium)).OnClick(func() {
 						a.pasteText.Set("")
 						a.pasteErr.Set("")
 					})
@@ -1365,11 +1390,13 @@ func (a *App) buildImportView() {
 			ui.TextArea(a.pasteText).
 				Placeholder("// 曲名 · 110 BPM\n1 1 5 5 | 6 6 5:2 | 4 4 3 3 | 2 2 1:2\n支持 _1(低八度) ^1(高八度) #4(升半音) 0(休止) :0.5/:1/2(拍数)，或直接粘贴 JSON。").
 				Label("简谱编辑区").
-				Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(120), s.Font(fontMono), s.FontSize(12.5))
+				Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(120), s.Font(fontMono), s.FontSize(a.fsControl))
 
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-				ui.Text(a.pasteErr).Style(s.FontSize(12), s.TextColor(colDotDanger))
-				ui.PrimaryButton("验证并导入曲库").Style(s.Height(kanoControlSM), s.Padding(0, 16), s.Radius(8)).OnClick(func() {
+				ui.Text(a.pasteErr).Style(s.FontSize(a.fsCaption), s.TextColor(colDotDanger))
+				ui.PrimaryButton("验证并导入曲库").Style(
+					s.Height(kanoControlSM), s.Padding(0, 18), s.Radius(8), s.FontSize(a.fsControl), s.FontWeight(s.Medium),
+				).OnClick(func() {
 					out := a.Store.ImportTextOrJSON([]byte(a.pasteText.Peek()), "")
 					if !out.OK {
 						a.pasteErr.Set(out.Message)
@@ -1393,53 +1420,51 @@ func (a *App) buildDiagView() {
 	metricCard := func(label string, valFn func() string) {
 		ui.Column().Style(
 			s.Grow(1), s.MinWidth(0),
-			s.Padding(12, 14), s.Gap(4), s.Radius(12),
+			s.Padding(14, 16), s.Gap(5), s.Radius(12),
 			s.Background(colSubtle), s.BorderWidth(1), s.BorderColor(colBorderLight),
 		).Children(func() {
-			ui.Text(label).Style(s.FontSize(11.5), s.TextColor(colTextMuted))
-			ui.Text(valFn).Style(s.FontSize(12.5), s.FontWeight(s.Medium), s.TextColor(colTextBase), s.SingleLine(true))
+			ui.Text(label).Style(s.FontSize(a.fsCaption), s.FontWeight(s.Medium), s.TextColor(colTextMuted))
+			ui.Text(valFn).Style(s.FontSize(a.fsBody), s.FontWeight(s.Medium), s.TextColor(colTextBase), s.SingleLine(true))
 		})
 	}
 
 	ui.Column().Style(
 		s.Width(s.Fill),
 		s.Height(s.Fill),
-		s.Padding(22, 26, 16, 26),
+		s.Padding(22, 26, 18, 26),
 		s.Gap(16),
 		animViewEnter,
 	).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-			ui.Column().Style(s.Gap(4)).Children(func() {
+			ui.Column().Style(s.Gap(5)).Children(func() {
 				ui.Text("环境诊断").Style(
-					s.Font(fontDisplaySerif), s.FontSize(24), s.FontWeight(s.Semibold),
+					s.Font(fontDisplaySerif), s.FontSize(a.fsHero), s.FontWeight(s.Semibold),
 					s.LetterSpacing(-0.4), s.TextColor(colTextBase),
 				)
-				ui.Text("检查硬件扫描码、Windows UIPI 权限层级与 SendInput 实时环回链路。").Style(s.FontSize(12), s.TextColor(colTextMuted))
+				ui.Text("检查硬件扫描码、Windows UIPI 权限层级与 SendInput 实时环回链路。").Style(s.FontSize(a.fsCaption), s.TextColor(colTextSec))
 			})
-			ui.Button("刷新检测").Style(s.Height(kanoControlSM), s.Radius(8)).OnClick(func() {
+			ui.Button("刷新检测").Style(s.Height(kanoControlSM), s.Radius(8), s.FontSize(a.fsControl), s.FontWeight(s.Medium)).OnClick(func() {
 				a.diagReport.Set(core.RunDiagnostics())
 				a.toast("诊断状态已更新")
 			})
 		})
 
-		// 2x2 Kano metric cards
-		ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
-			ui.Row().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
-				metricCard("渲染引擎", func() string { return "Direct3D 11 原生 GPU UI（零 WebView2）" })
+		ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
+				metricCard("渲染引擎", func() string { return "Direct3D 11 原生 GPU UI（Per-Monitor V2 DPI）" })
 				metricCard("音阶扫描码 (Z.. ,)", func() string { return a.diagReport.Get().ScanCodeDetail })
 			})
-			ui.Row().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
 				metricCard("进程完整性 (UIPI)", func() string { return a.diagReport.Get().SelfIntegrityLabel })
 				metricCard("便携数据目录", func() string { return a.Store.DataDir })
 			})
 		})
 
-		// Loopback selftest console card
 		ui.Column().Style(
 			s.Width(s.Fill),
 			s.Grow(1),
 			s.MinHeight(0),
-			s.Padding(16),
+			s.Padding(18),
 			s.Gap(12),
 			s.Radius(14),
 			s.Background(colWorkspace),
@@ -1447,16 +1472,18 @@ func (a *App) buildDiagView() {
 			s.BorderColor(colBorderLight),
 		).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-				ui.Column().Style(s.Gap(2)).Children(func() {
-					ui.Text("SendInput 环回自检").Style(s.FontSize(13.5), s.FontWeight(s.Semibold), s.TextColor(colTextBase))
-					ui.Text("将创建临时透明接收窗口验证 Z 与 , 的按下/释放回环，确保零按键残留。").Style(s.FontSize(11.5), s.TextColor(colTextMuted))
+				ui.Column().Style(s.Gap(3)).Children(func() {
+					ui.Text("SendInput 环回自检").Style(s.FontSize(a.fsBody), s.FontWeight(s.Semibold), s.TextColor(colTextBase))
+					ui.Text("将创建临时透明接收窗口验证 Z 与 , 的按下/释放回环，确保零按键残留。").Style(s.FontSize(a.fsCaption), s.TextColor(colTextMuted))
 				})
 				ui.PrimaryButton(func() string {
 					if a.selftestBusy.Get() {
 						return "自检执行中…"
 					}
 					return "运行环回自检"
-				}).Disabled(a.selftestBusy).Style(s.Height(kanoControlSM), s.Padding(0, 14), s.Radius(8)).OnClick(func() {
+				}).Disabled(a.selftestBusy).Style(
+					s.Height(kanoControlSM), s.Padding(0, 16), s.Radius(8), s.FontSize(a.fsControl), s.FontWeight(s.Medium),
+				).OnClick(func() {
 					a.selftestBusy.Set(true)
 					a.selftestLog.Set("正在执行 SendInput → GetAsyncKeyState 环回验证…")
 					c := a.ctx
@@ -1475,11 +1502,11 @@ func (a *App) buildDiagView() {
 			})
 
 			ui.ScrollView().Style(
-				s.Width(s.Fill), s.Grow(1), s.MinHeight(80),
-				s.Padding(12, 14), s.Radius(10),
+				s.Width(s.Fill), s.Grow(1), s.MinHeight(88),
+				s.Padding(14, 16), s.Radius(10),
 				s.Background(colSubtle), s.BorderWidth(1), s.BorderColor(colBorderLight),
 			).Children(func() {
-				ui.Text(a.selftestLog).Style(s.Font(fontMono), s.FontSize(12), s.LineHeight(1.55), s.TextColor(colTextBase))
+				ui.Text(a.selftestLog).Style(s.Font(fontMono), s.FontSize(a.fsCaption), s.LineHeight(1.6), s.TextColor(colTextBase))
 			})
 		})
 	})
@@ -1488,8 +1515,8 @@ func (a *App) buildDiagView() {
 func (a *App) buildResourcesView() {
 	resCard := s.Of(
 		s.Width(s.Fill),
-		s.Padding(16),
-		s.Gap(14),
+		s.Padding(18),
+		s.Gap(16),
 		s.Radius(14),
 		s.Align(s.Center),
 		s.Background(colWorkspace),
@@ -1503,16 +1530,16 @@ func (a *App) buildResourcesView() {
 	ui.Column().Style(
 		s.Width(s.Fill),
 		s.Height(s.Fill),
-		s.Padding(22, 26, 16, 26),
+		s.Padding(22, 26, 18, 26),
 		s.Gap(16),
 		animViewEnter,
 	).Children(func() {
-		ui.Column().Style(s.Gap(4)).Children(func() {
+		ui.Column().Style(s.Gap(5)).Children(func() {
 			ui.Text("曲谱与开源资源").Style(
-				s.Font(fontDisplaySerif), s.FontSize(24), s.FontWeight(s.Semibold),
+				s.Font(fontDisplaySerif), s.FontSize(a.fsHero), s.FontWeight(s.Semibold),
 				s.LetterSpacing(-0.4), s.TextColor(colTextBase),
 			)
-			ui.Text("点击下方卡片将调用系统默认浏览器访问，本程序自身保持纯本地运行，零后台联网。").Style(s.FontSize(12), s.TextColor(colTextMuted))
+			ui.Text("点击下方卡片将调用系统默认浏览器访问，本程序自身保持纯本地运行，零后台联网。").Style(s.FontSize(a.fsCaption), s.TextColor(colTextSec))
 		})
 
 		// Card 1: Official MidiShow #33AAE5 SVG Showcase
@@ -1520,28 +1547,30 @@ func (a *App) buildResourcesView() {
 			_ = mygo.Shell.OpenExternal(urlMidiShow)
 		}).Children(func() {
 			ui.Box().Style(
-				s.Width(50), s.Height(50), s.NoShrink(true),
+				s.Width(54), s.Height(54), s.NoShrink(true),
 				s.Radius(12), s.Background(colMidiTileBg),
 				s.BorderWidth(1), s.BorderColor(colBorderLight),
 				s.Align(s.Center), s.Justify(s.Center),
 			).Children(func() {
-				ui.Image(svgMidiShow).Style(s.Width(36), s.Height(28))
+				ui.Image(svgMidiShow).Style(s.Width(38), s.Height(30))
 			})
 
-			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(4)).Children(func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-					ui.Text("MidiShow 曲谱站").Style(s.FontSize(14.5), s.FontWeight(s.Semibold), s.TextColor(colTextBase))
-					ui.Text("海量 MIDI").Style(s.FontSize(11), s.Padding(2, 7), s.Radius(999), s.Background(colSubtle), s.TextColor(colTextSec))
+					ui.Text("MidiShow 曲谱站").Style(s.FontSize(a.fsBody), s.FontWeight(s.Semibold), s.TextColor(colTextBase))
+					ui.Text("海量 MIDI").Style(s.FontSize(a.fsCaption), s.FontWeight(s.Medium), s.Padding(2, 8), s.Radius(999), s.Background(colSubtle), s.TextColor(colTextSec))
 				})
-				ui.Text("查找流行、游戏、动漫与纯音乐 MIDI 乐谱素材，下载后放入 data\\songs\\ 即可自动入库。").Style(s.FontSize(12), s.TextColor(colTextMuted))
-				ui.Text(urlMidiShow).Style(s.Font(fontMono), s.FontSize(11.5), s.TextColor(colTextSec))
+				ui.Text("查找流行、游戏、动漫与纯音乐 MIDI 乐谱素材，下载后放入 data\\songs\\ 即可自动入库。").Style(s.FontSize(a.fsCaption), s.TextColor(colTextSec))
+				ui.Text(urlMidiShow).Style(s.Font(fontMono), s.FontSize(a.fsCaption), s.TextColor(colTextMuted))
 			})
 
-			ui.PrimaryButton("").Label("前往 MidiShow").Style(s.Height(kanoControlSM), s.Padding(0, 14), s.Radius(8), s.Gap(5), s.NoShrink(true)).OnClick(func() {
+			ui.PrimaryButton("").Label("前往 MidiShow").Style(
+				s.Height(kanoControlSM), s.Padding(0, 16), s.Radius(8), s.Gap(6), s.NoShrink(true),
+			).OnClick(func() {
 				_ = mygo.Shell.OpenExternal(urlMidiShow)
 			}).Children(func() {
-				ui.Text("前往访问").Style(s.FontSize(12.5), s.NoWrap(true))
-				ui.Icon(svgExtLink).Style(s.Width(12), s.Height(12))
+				ui.Text("前往访问").Style(s.FontSize(a.fsControl), s.FontWeight(s.Medium), s.NoWrap(true))
+				ui.Icon(svgExtLink).Style(s.Width(13), s.Height(13))
 			})
 		})
 
@@ -1550,50 +1579,52 @@ func (a *App) buildResourcesView() {
 			_ = mygo.Shell.OpenExternal(urlGitHub)
 		}).Children(func() {
 			ui.Box().Style(
-				s.Width(50), s.Height(50), s.NoShrink(true),
+				s.Width(54), s.Height(54), s.NoShrink(true),
 				s.Radius(12), s.Background(colGitHubTileBg),
 				s.Align(s.Center), s.Justify(s.Center),
 				s.TextColor(colWhite),
 			).Children(func() {
-				ui.Icon(svgGitHub).Style(s.Width(26), s.Height(26))
+				ui.Icon(svgGitHub).Style(s.Width(28), s.Height(28))
 			})
 
-			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(4)).Children(func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-					ui.Text("52KouQing 开源仓库").Style(s.FontSize(14.5), s.FontWeight(s.Semibold), s.TextColor(colTextBase))
-					ui.Text("GitHub").Style(s.FontSize(11), s.Padding(2, 7), s.Radius(999), s.Background(colSubtle), s.TextColor(colTextSec))
+					ui.Text("52KouQing 开源仓库").Style(s.FontSize(a.fsBody), s.FontWeight(s.Semibold), s.TextColor(colTextBase))
+					ui.Text("GitHub").Style(s.FontSize(a.fsCaption), s.FontWeight(s.Medium), s.Padding(2, 8), s.Radius(999), s.Background(colSubtle), s.TextColor(colTextSec))
 				})
-				ui.Text("查看最新便携绿色版发布、完整简谱语法手册，或提交 Issue 反馈问题与建议。").Style(s.FontSize(12), s.TextColor(colTextMuted))
-				ui.Text(urlGitHub).Style(s.Font(fontMono), s.FontSize(11.5), s.TextColor(colTextSec))
+				ui.Text("查看最新便携绿色版发布、完整简谱语法手册，或提交 Issue 反馈问题与建议。").Style(s.FontSize(a.fsCaption), s.TextColor(colTextSec))
+				ui.Text(urlGitHub).Style(s.Font(fontMono), s.FontSize(a.fsCaption), s.TextColor(colTextMuted))
 			})
 
-			ui.Button("").Label("打开 GitHub").Style(s.Height(kanoControlSM), s.Padding(0, 14), s.Radius(8), s.Gap(5), s.NoShrink(true)).OnClick(func() {
+			ui.Button("").Label("打开 GitHub").Style(
+				s.Height(kanoControlSM), s.Padding(0, 16), s.Radius(8), s.Gap(6), s.NoShrink(true),
+			).OnClick(func() {
 				_ = mygo.Shell.OpenExternal(urlGitHub)
 			}).Children(func() {
-				ui.Text("打开仓库").Style(s.FontSize(12.5), s.NoWrap(true))
-				ui.Icon(svgExtLink).Style(s.Width(12), s.Height(12))
+				ui.Text("打开仓库").Style(s.FontSize(a.fsControl), s.FontWeight(s.Medium), s.NoWrap(true))
+				ui.Icon(svgExtLink).Style(s.Width(13), s.Height(13))
 			})
 		})
 
 		// Minimalist Harmonica Keymap & Jianpu Reference Card
 		ui.Column().Style(
 			s.Width(s.Fill),
-			s.Padding(14, 16),
-			s.Gap(8),
+			s.Padding(16, 18),
+			s.Gap(10),
 			s.Radius(14),
 			s.Background(colSubtle),
 			s.BorderWidth(1),
 			s.BorderColor(colBorderLight),
 		).Children(func() {
-			ui.Text("三角洲口琴键位与简谱速查").Style(s.FontSize(12.5), s.FontWeight(s.Semibold), s.TextColor(colTextBase))
+			ui.Text("三角洲口琴键位与简谱速查").Style(s.FontSize(a.fsBody), s.FontWeight(s.Semibold), s.TextColor(colTextBase))
 			ui.Row().Style(s.Width(s.Fill), s.Gap(24)).Children(func() {
-				ui.Column().Style(s.Grow(1), s.Gap(4)).Children(func() {
-					ui.Text("音阶 1–7 / ^1   →   Z X C V B N M ,").Style(s.Font(fontMono), s.FontSize(11.5), s.TextColor(colTextSec))
-					ui.Text("鼠标变调键     →   左键降八度 · 中键升半音 · 右键升八度").Style(s.Font(fontMono), s.FontSize(11.5), s.TextColor(colTextSec))
+				ui.Column().Style(s.Grow(1), s.Gap(5)).Children(func() {
+					ui.Text("音阶 1–7 / ^1  →  Z X C V B N M ,").Style(s.Font(fontMono), s.FontSize(a.fsCaption), s.TextColor(colTextSec))
+					ui.Text("鼠标变调键    →  左键降八度 · 中键升半音 · 右键升八度").Style(s.Font(fontMono), s.FontSize(a.fsCaption), s.TextColor(colTextSec))
 				})
-				ui.Column().Style(s.Grow(1), s.Gap(4)).Children(func() {
-					ui.Text("简谱修饰符     →   _低八度  ^高八度  #升半音  0休止").Style(s.Font(fontMono), s.FontSize(11.5), s.TextColor(colTextSec))
-					ui.Text("拍数后缀       →   :2 两拍  :0.5 / :1/2 半拍  | 小节线").Style(s.Font(fontMono), s.FontSize(11.5), s.TextColor(colTextSec))
+				ui.Column().Style(s.Grow(1), s.Gap(5)).Children(func() {
+					ui.Text("简谱修饰符    →  _低八度  ^高八度  #升半音  0休止").Style(s.Font(fontMono), s.FontSize(a.fsCaption), s.TextColor(colTextSec))
+					ui.Text("拍数后缀      →  :2 两拍  :0.5 / :1/2 半拍  | 小节线").Style(s.Font(fontMono), s.FontSize(a.fsCaption), s.TextColor(colTextSec))
 				})
 			})
 		})
@@ -1634,8 +1665,8 @@ func (a *App) buildSettingsView() {
 
 	sectionCard := s.Of(
 		s.Width(s.Fill),
-		s.Padding(16),
-		s.Gap(12),
+		s.Padding(18),
+		s.Gap(14),
 		s.Radius(14),
 		s.Background(colWorkspace),
 		s.BorderWidth(1),
@@ -1643,18 +1674,20 @@ func (a *App) buildSettingsView() {
 	)
 
 	ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-		ui.Column().Style(s.Width(s.Fill), s.Padding(22, 26, 22, 26), s.Gap(16), animViewEnter).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Padding(22, 26, 24, 26), s.Gap(16), animViewEnter).Children(func() {
 			// Header
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-				ui.Column().Style(s.Gap(4)).Children(func() {
+				ui.Column().Style(s.Gap(5)).Children(func() {
 					ui.Text("偏好设置").Style(
-						s.Font(fontDisplaySerif), s.FontSize(24), s.FontWeight(s.Semibold),
+						s.Font(fontDisplaySerif), s.FontSize(a.fsHero), s.FontWeight(s.Semibold),
 						s.LetterSpacing(-0.4), s.TextColor(colTextBase),
 					)
-					ui.Text("自定义外观主题、全局非独占热键与前台演奏守卫参数。").Style(s.FontSize(12), s.TextColor(colTextMuted))
+					ui.Text("自定义外观主题、字号密度、全局非独占热键与前台演奏守卫参数。").Style(s.FontSize(a.fsCaption), s.TextColor(colTextSec))
 				})
 				ui.Row().Style(s.Gap(8)).Children(func() {
-					ui.Button("恢复默认").Style(s.Height(kanoControlSM), s.Radius(8)).OnClick(func() {
+					ui.Button("恢复默认").Style(
+						s.Height(kanoControlSM), s.Radius(8), s.FontSize(a.fsControl), s.FontWeight(s.Medium),
+					).OnClick(func() {
 						def := core.DefaultHotkeyConfig()
 						draftPlay.Set(def.PlayPause)
 						draftResume.Set(def.Resume)
@@ -1663,55 +1696,58 @@ func (a *App) buildSettingsView() {
 						draftCountdown.Set(3)
 						draftDryRun.Set(false)
 						draftFilter.Set("")
+						a.setUIScale(1.0)
 						a.setAccent("mono")
 						applyHotkeysAndGuards()
 					})
-					ui.PrimaryButton("保存更改").Style(s.Height(kanoControlSM), s.Padding(0, 14), s.Radius(8)).OnClick(applyHotkeysAndGuards)
+					ui.PrimaryButton("保存更改").Style(
+						s.Height(kanoControlSM), s.Padding(0, 16), s.Radius(8), s.FontSize(a.fsControl), s.FontWeight(s.Medium),
+					).OnClick(applyHotkeysAndGuards)
 				})
 			})
 
 			ui.Show(func() bool { return a.settingsErr.Get() != "" }, func() {
-				ui.Text(a.settingsErr).Style(s.FontSize(12.5), s.TextColor(colDotDanger))
+				ui.Text(a.settingsErr).Style(s.FontSize(a.fsControl), s.TextColor(colDotDanger))
 			})
 
-			// Group 1: Appearance & Kano Accent Swatches
+			// Group 1: Appearance, Accent Swatches & Multi-DPI UI Scale Density
 			ui.Column().Style(sectionCard).Children(func() {
-				ui.Text("外观与主题色").Style(s.FontSize(13.5), s.FontWeight(s.Semibold), s.TextColor(colTextBase))
+				ui.Text("外观与清晰度").Style(s.FontSize(a.fsBody), s.FontWeight(s.Semibold), s.TextColor(colTextBase))
 
-				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-					ui.Column().Style(s.Gap(2)).Children(func() {
-						ui.Text("明暗外观").Style(s.FontSize(13), s.TextColor(colTextBase))
-						ui.Text("中性 Zinc 分层灰阶表面，默认极简浅色，支持一键切换护眼深色").Style(s.FontSize(11.5), s.TextColor(colTextMuted))
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(12)).Children(func() {
+					ui.Column().Style(s.Gap(3)).Children(func() {
+						ui.Text("明暗外观").Style(s.FontSize(a.fsBody), s.FontWeight(s.Medium), s.TextColor(colTextBase))
+						ui.Text("中性 Zinc 分层灰阶表面，默认极简浅色，支持一键切换护眼深色").Style(s.FontSize(a.fsCaption), s.TextColor(colTextMuted))
 					})
 					ui.Button(func() string {
 						if a.darkTheme.Get() {
 							return "当前：深色模式（点击切换浅色）"
 						}
 						return "当前：浅色模式（点击切换深色）"
-					}).Style(s.Height(kanoControlSM), s.Radius(8)).OnClick(a.toggleTheme)
+					}).Style(s.Height(kanoControlSM), s.Radius(8), s.FontSize(a.fsControl), s.FontWeight(s.Medium)).OnClick(a.toggleTheme)
 				})
 
 				ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(colBorderLight))
 
-				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-					ui.Column().Style(s.Gap(2)).Children(func() {
-						ui.Text("强调色风格").Style(s.FontSize(13), s.TextColor(colTextBase))
-						ui.Text("保留纯灰中性背景，仅改变主按钮与导航激活指示条").Style(s.FontSize(11.5), s.TextColor(colTextMuted))
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(12)).Children(func() {
+					ui.Column().Style(s.Gap(3)).Children(func() {
+						ui.Text("强调色风格").Style(s.FontSize(a.fsBody), s.FontWeight(s.Medium), s.TextColor(colTextBase))
+						ui.Text("保留纯灰中性背景，仅改变主按钮与导航激活指示条").Style(s.FontSize(a.fsCaption), s.TextColor(colTextMuted))
 					})
 					ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 						for _, opt := range accentOptions {
 							opt := opt
 							chipBase := s.Of(
-								s.Height(28), s.Padding(0, 10), s.Radius(999), s.Gap(6),
+								s.Height(30), s.Padding(0, 11), s.Radius(999), s.Gap(6),
 								s.Align(s.Center), s.Background(colSubtle),
 								s.BorderWidth(1), s.BorderColor(colBorderLight),
-								s.TextColor(colTextSec), s.FontSize(12), s.Cursor(s.CursorPointer),
+								s.TextColor(colTextSec), s.FontSize(a.fsCaption), s.FontWeight(s.Medium), s.Cursor(s.CursorPointer),
 								s.Hover(s.BorderColor(colBorderHover), s.TextColor(colTextBase)),
 								animMicro,
 							)
 							chipActive := s.Of(
 								s.Background(colSelected), s.BorderColor(colTextBase),
-								s.TextColor(colTextBase), s.FontWeight(s.Medium),
+								s.TextColor(colTextBase), s.FontWeight(s.Semibold),
 							)
 							ui.ButtonBase().
 								Label(opt.Name).
@@ -1724,14 +1760,49 @@ func (a *App) buildSettingsView() {
 						}
 					})
 				})
+
+				ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(colBorderLight))
+
+				// In-app UI Scale / Typography Density (90% / 100% / 110% / 125%)
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(12)).Children(func() {
+					ui.Column().Style(s.Gap(3)).Children(func() {
+						ui.Text("界面缩放 / 字号密度").Style(s.FontSize(a.fsBody), s.FontWeight(s.Medium), s.TextColor(colTextBase))
+						ui.Text("针对 1K / 2K / 4K 屏幕随时微调全局字号与列表行高（默认 100%）").Style(s.FontSize(a.fsCaption), s.TextColor(colTextMuted))
+					})
+					ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+						for _, opt := range uiScaleOptions {
+							opt := opt
+							chipBase := s.Of(
+								s.Height(30), s.Padding(0, 12), s.Radius(999),
+								s.Align(s.Center), s.Background(colSubtle),
+								s.BorderWidth(1), s.BorderColor(colBorderLight),
+								s.TextColor(colTextSec), s.Font(fontMono), s.FontSize(a.fsCaption), s.FontWeight(s.Medium),
+								s.Cursor(s.CursorPointer),
+								s.Hover(s.BorderColor(colBorderHover), s.TextColor(colTextBase)),
+								animMicro,
+							)
+							chipActive := s.Of(
+								s.Background(colSelected), s.BorderColor(colTextBase),
+								s.TextColor(colTextBase), s.FontWeight(s.Semibold),
+							)
+							ui.ButtonBase().
+								Label("界面缩放 " + opt.Label).
+								Style(chipBase, s.When(func() bool { return math.Abs(a.uiScale.Get()-opt.Value) < 0.01 }, chipActive)).
+								OnClick(func() { a.setUIScale(opt.Value) }).
+								Children(func() {
+									ui.Text(opt.Label).Style(s.NoWrap(true))
+								})
+						}
+					})
+				})
 			})
 
 			// Group 2: Global Hotkeys
 			ui.Column().Style(sectionCard).Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-					ui.Column().Style(s.Gap(2)).Children(func() {
-						ui.Text("全局热键").Style(s.FontSize(13.5), s.FontWeight(s.Semibold), s.TextColor(colTextBase))
-						ui.Text("采用非独占 GetAsyncKeyState 轮询，不拦截或抢占游戏自身按键").Style(s.FontSize(11.5), s.TextColor(colTextMuted))
+					ui.Column().Style(s.Gap(3)).Children(func() {
+						ui.Text("全局热键").Style(s.FontSize(a.fsBody), s.FontWeight(s.Semibold), s.TextColor(colTextBase))
+						ui.Text("采用非独占 GetAsyncKeyState 轮询，不拦截或抢占游戏自身按键").Style(s.FontSize(a.fsCaption), s.TextColor(colTextMuted))
 					})
 					ui.Switch(draftHKEnabled, "").Label("启用全局热键")
 				})
@@ -1740,8 +1811,8 @@ func (a *App) buildSettingsView() {
 				ui.Row().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
 					hkCol := func(label string, sig *ui.Signal[string]) {
 						ui.Column().Style(s.Grow(1), s.Gap(6)).Children(func() {
-							ui.Text(label).Style(s.FontSize(12), s.TextColor(colTextSec))
-							ui.Select(sig, hkNames).Label(label).Style(s.Width(s.Fill), s.Height(kanoControlSM))
+							ui.Text(label).Style(s.FontSize(a.fsCaption), s.FontWeight(s.Medium), s.TextColor(colTextSec))
+							ui.Select(sig, hkNames).Label(label).Style(s.Width(s.Fill), s.Height(kanoControlSM), s.FontSize(a.fsControl), s.FontWeight(s.Medium))
 						})
 					}
 					hkCol("开始 / 暂停", draftPlay)
@@ -1752,33 +1823,33 @@ func (a *App) buildSettingsView() {
 
 			// Group 3: Playback Guards & Safety
 			ui.Column().Style(sectionCard).Children(func() {
-				ui.Text("演奏守卫与安全").Style(s.FontSize(13.5), s.FontWeight(s.Semibold), s.TextColor(colTextBase))
+				ui.Text("演奏守卫与安全").Style(s.FontSize(a.fsBody), s.FontWeight(s.Semibold), s.TextColor(colTextBase))
 
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-					ui.Text("按钮启动倒计时（秒）").Style(s.FontSize(13), s.TextColor(colTextBase))
+					ui.Text("按钮启动倒计时（秒）").Style(s.FontSize(a.fsBody), s.FontWeight(s.Medium), s.TextColor(colTextBase))
 					n := ui.NumberInput(draftCountdown, 0, 10, 1).Label("倒计时秒数")
-					n.Input().Style(s.Width(58), s.Height(30))
+					n.Input().Style(s.Width(64), s.Height(kanoControlXS), s.FontSize(a.fsControl))
 				})
 
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-					ui.Column().Style(s.Gap(2)).Children(func() {
-						ui.Text("演练模式（不发键）").Style(s.FontSize(13), s.TextColor(colTextBase))
-						ui.Text("仅模拟演奏进度条与守卫流程，不向系统注入任何键盘鼠标事件").Style(s.FontSize(11.5), s.TextColor(colTextMuted))
+					ui.Column().Style(s.Gap(3)).Children(func() {
+						ui.Text("演练模式（不发键）").Style(s.FontSize(a.fsBody), s.FontWeight(s.Medium), s.TextColor(colTextBase))
+						ui.Text("仅模拟演奏进度条与守卫流程，不向系统注入任何键盘鼠标事件").Style(s.FontSize(a.fsCaption), s.TextColor(colTextMuted))
 					})
 					ui.Switch(draftDryRun, "").Label("演练模式")
 				})
 
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
-					ui.Text("目标窗口关键词（可选）").Style(s.Width(160), s.FontSize(13), s.TextColor(colTextBase))
-					ui.TextInput(draftFilter).Placeholder("留空不限，例如：三角洲").Label("目标窗口关键词").Style(s.Grow(1), s.Height(kanoControlSM))
+					ui.Text("目标窗口关键词（可选）").Style(s.Width(176), s.FontSize(a.fsBody), s.FontWeight(s.Medium), s.TextColor(colTextBase))
+					ui.TextInput(draftFilter).Placeholder("留空不限，例如：三角洲").Label("目标窗口关键词").Style(s.Grow(1), s.Height(kanoControlSM), s.FontSize(a.fsControl))
 				})
 			})
 
-			// Quiet compliance & privacy statement
+			// Compliance & privacy statement (>= 12.5 DIP)
 			ui.Text("风险提示：自动按键和鼠标输入可能违反游戏规则并导致封禁，请自行承担风险，切勿在对局中使用。仅通过标准 SendInput 发键，不上传内容，也不读写游戏内存。").Style(
-				s.FontSize(11.5),
-				s.TextColor(colTextDesc),
-				s.LineHeight(1.5),
+				s.FontSize(a.fsCaption),
+				s.TextColor(colTextMuted),
+				s.LineHeight(1.55),
 			)
 		})
 	})
@@ -1786,7 +1857,7 @@ func (a *App) buildSettingsView() {
 
 func (a *App) buildPlayerDock(activePlan *ui.Memo[core.RenderResult]) {
 	iconBtn := s.Of(
-		s.Width(28), s.Height(28), s.Radius(7), s.Padding(0),
+		s.Width(30), s.Height(30), s.Radius(8), s.Padding(0),
 		s.Align(s.Center), s.Justify(s.Center),
 		s.Background(s.Transparent), s.TextColor(colTextSec),
 		s.Cursor(s.CursorPointer),
@@ -1796,8 +1867,8 @@ func (a *App) buildPlayerDock(activePlan *ui.Memo[core.RenderResult]) {
 	)
 
 	pillCtrl := s.Of(
-		s.Height(30), s.Padding(0, 11), s.Radius(8), s.Gap(5),
-		s.FontSize(12), s.FontWeight(s.Medium),
+		s.Height(kanoControlSM), s.Padding(0, 12), s.Radius(8), s.Gap(6),
+		s.FontSize(a.fsControl), s.FontWeight(s.Medium),
 		s.Background(colSubtle), s.BorderWidth(1), s.BorderColor(colBorder),
 		s.TextColor(colTextBase), s.Cursor(s.CursorPointer),
 		s.Hover(s.Background(colHover), s.BorderColor(colBorderHover)),
@@ -1806,55 +1877,55 @@ func (a *App) buildPlayerDock(activePlan *ui.Memo[core.RenderResult]) {
 
 	ui.Row().Style(
 		s.Width(s.Fill),
-		s.Height(66),
+		s.Height(kanoPlayerBarH),
 		s.NoShrink(true),
-		s.Padding(0, 20),
-		s.Gap(16),
+		s.Padding(0, 22),
+		s.Gap(18),
 		s.Align(s.Center),
 		s.Background(colWorkspace),
 		s.BorderWidth(1, 0, 0, 0),
 		s.BorderColor(colBorderLight),
 	).Children(func() {
 		// Left: Minimal track identity + live status
-		ui.Row().Style(s.Width(228), s.NoShrink(true), s.Align(s.Center), s.Gap(10)).Children(func() {
+		ui.Row().Style(s.Width(248), s.NoShrink(true), s.Align(s.Center), s.Gap(12)).Children(func() {
 			ui.Box().Style(
-				s.Width(36), s.Height(36), s.NoShrink(true),
+				s.Width(40), s.Height(40), s.NoShrink(true),
 				s.Radius(10), s.Background(colSubtle),
 				s.BorderWidth(1), s.BorderColor(colBorderLight),
 				s.Align(s.Center), s.Justify(s.Center),
 				s.TextColor(colTextBase),
 			).Children(func() {
-				ui.Icon(svgNavLibrary).Style(s.Width(16), s.Height(16))
+				ui.Icon(svgNavLibrary).Style(s.Width(18), s.Height(18))
 			})
 
-			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
 				ui.Text(func() string {
 					if song, ok := a.selectedSong(); ok {
 						return song.Title
 					}
 					return "未选择曲目"
-				}).Style(s.SingleLine(true), s.FontSize(12.5), s.FontWeight(s.Semibold), s.TextColor(colTextBase))
+				}).Style(s.SingleLine(true), s.FontSize(a.fsBody), s.FontWeight(s.Medium), s.TextColor(colTextBase))
 
 				ui.Text(func() string {
 					if a.auditionID.Get() != "" {
 						return "大钢琴试听中…"
 					}
 					return a.playSnap.Get().StatusMessage
-				}).Style(s.SingleLine(true), s.FontSize(11), s.TextColor(colTextMuted))
+				}).Style(s.SingleLine(true), s.FontSize(a.fsCaption), s.TextColor(colTextMuted))
 			})
 		})
 
 		// Center: Tactile Monochrome Transport + Hairline Progress Track
-		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(5)).Children(func() {
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(6)).Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
 				ui.ButtonBase().Label("上一首").Tooltip("上一首").Style(iconBtn).OnClick(func() { a.stepSong(-1) }).Children(func() {
-					ui.Icon(svgPrev).Style(s.Width(13), s.Height(13))
+					ui.Icon(svgPrev).Style(s.Width(14), s.Height(14))
 				})
 
 				// High-contrast Kano ink CTA play pill
 				ui.PrimaryButton("").
 					Label("开始或暂停演奏").
-					Style(s.Height(32), s.Padding(0, 16), s.Radius(999), s.Gap(6), s.FontSize(12.5), s.FontWeight(s.Medium), animMicro).
+					Style(s.Height(kanoControlSM), s.Padding(0, 18), s.Radius(999), s.Gap(7), s.FontSize(a.fsControl), s.FontWeight(s.Medium), animMicro).
 					OnClick(func() {
 						snap := a.playSnap.Peek()
 						if snap.State == core.StatePaused && snap.HasBreakpoint {
@@ -1870,16 +1941,16 @@ func (a *App) buildPlayerDock(activePlan *ui.Memo[core.RenderResult]) {
 							cd := a.countdownSec.Get()
 							switch snap.State {
 							case core.StatePlaying:
-								ui.Icon(svgPause).Style(s.Width(12), s.Height(12))
+								ui.Icon(svgPause).Style(s.Width(13), s.Height(13))
 								ui.Text(fmt.Sprintf("暂停 · %s", hk.PlayPause)).Style(s.NoWrap(true))
 							case core.StateCountdown:
-								ui.Icon(svgStop).Style(s.Width(11), s.Height(11))
+								ui.Icon(svgStop).Style(s.Width(12), s.Height(12))
 								ui.Text(fmt.Sprintf("取消倒计时 %ds", snap.CountdownLeft)).Style(s.NoWrap(true))
 							case core.StatePaused:
-								ui.Icon(svgPlay).Style(s.Width(12), s.Height(12))
+								ui.Icon(svgPlay).Style(s.Width(13), s.Height(13))
 								ui.Text(fmt.Sprintf("续播 · %s", hk.Resume)).Style(s.NoWrap(true))
 							default:
-								ui.Icon(svgPlay).Style(s.Width(12), s.Height(12))
+								ui.Icon(svgPlay).Style(s.Width(13), s.Height(13))
 								if cd > 0 {
 									ui.Text(fmt.Sprintf("开始演奏 · %ds", cd)).Style(s.NoWrap(true))
 								} else {
@@ -1900,14 +1971,13 @@ func (a *App) buildPlayerDock(activePlan *ui.Memo[core.RenderResult]) {
 					Style(iconBtn, s.Disabled(s.Opacity(0.35))).
 					OnClick(a.stopPlay).
 					Children(func() {
-						ui.Icon(svgStop).Style(s.Width(11), s.Height(11))
+						ui.Icon(svgStop).Style(s.Width(12), s.Height(12))
 					})
 
 				ui.ButtonBase().Label("下一首").Tooltip("下一首").Style(iconBtn).OnClick(func() { a.stepSong(1) }).Children(func() {
-					ui.Icon(svgNext).Style(s.Width(13), s.Height(13))
+					ui.Icon(svgNext).Style(s.Width(14), s.Height(14))
 				})
 
-				// Compact Loop toggle icon
 				loopOn := s.Of(s.Background(colSelected), s.TextColor(colTextBase))
 				ui.ButtonBase().
 					Label("单曲循环").
@@ -1915,19 +1985,19 @@ func (a *App) buildPlayerDock(activePlan *ui.Memo[core.RenderResult]) {
 					Style(iconBtn, s.When(a.loop, loopOn)).
 					OnClick(func() { a.loop.Set(!a.loop.Peek()) }).
 					Children(func() {
-						ui.Icon(svgRepeat).Style(s.Width(13), s.Height(13))
+						ui.Icon(svgRepeat).Style(s.Width(14), s.Height(14))
 					})
 			})
 
-			// Hairline progress bar
-			ui.Row().Style(s.Width(s.Fill), s.MaxWidth(420), s.Align(s.Center), s.Gap(8)).Children(func() {
+			// Hairline progress bar with >= 12.5 mono timestamps
+			ui.Row().Style(s.Width(s.Fill), s.MaxWidth(440), s.Align(s.Center), s.Gap(10)).Children(func() {
 				ui.Text(func() string {
 					spd := a.speed.Get()
 					if spd <= 0 {
 						spd = 0.75
 					}
 					return core.FormatDurationMMSS(a.playSnap.Get().ElapsedSec / spd)
-				}).Style(s.Font(fontMono), s.FontSize(10.5), s.TextColor(colTextMuted), s.Width(36), s.TextAlign(s.End))
+				}).Style(s.Font(fontMono), s.FontSize(a.fsCaption), s.TextColor(colTextSec), s.Width(44), s.TextAlign(s.End))
 
 				ui.ProgressBar(func() float64 {
 					snap := a.playSnap.Get()
@@ -1942,7 +2012,7 @@ func (a *App) buildPlayerDock(activePlan *ui.Memo[core.RenderResult]) {
 						return 1
 					}
 					return v
-				}).Label("演奏进度").Style(s.Grow(1), s.Height(4), s.Radius(999), s.Background(colInset))
+				}).Label("演奏进度").Style(s.Grow(1), s.Height(5), s.Radius(999), s.Background(colInset))
 
 				ui.Text(func() string {
 					plan := activePlan.Get()
@@ -1954,22 +2024,21 @@ func (a *App) buildPlayerDock(activePlan *ui.Memo[core.RenderResult]) {
 						return "00:00"
 					}
 					return core.FormatDurationMMSS(plan.TotalDurationSec / spd)
-				}).Style(s.Font(fontMono), s.FontSize(10.5), s.TextColor(colTextMuted), s.Width(36))
+				}).Style(s.Font(fontMono), s.FontSize(a.fsCaption), s.TextColor(colTextSec), s.Width(44))
 			})
 		})
 
 		// Right: Compact Speed Stepper + Piano Audition Pill
-		ui.Row().Style(s.Width(206), s.NoShrink(true), s.Justify(s.End), s.Align(s.Center), s.Gap(6)).Children(func() {
-			// Tactile inline speed pill (- | 0.75x | +)
+		ui.Row().Style(s.Width(226), s.NoShrink(true), s.Justify(s.End), s.Align(s.Center), s.Gap(8)).Children(func() {
 			ui.Row().Style(
-				s.Height(30), s.Radius(8), s.Align(s.Center),
+				s.Height(kanoControlSM), s.Radius(8), s.Align(s.Center),
 				s.Background(colSubtle), s.BorderWidth(1), s.BorderColor(colBorder),
 				s.Overflow(s.Clip),
 			).Children(func() {
 				stepBtn := s.Of(
-					s.Width(22), s.Height(s.Fill), s.Padding(0),
+					s.Width(26), s.Height(s.Fill), s.Padding(0),
 					s.Align(s.Center), s.Justify(s.Center),
-					s.TextColor(colTextSec), s.FontSize(13), s.Cursor(s.CursorPointer),
+					s.TextColor(colTextSec), s.FontSize(a.fsBody), s.FontWeight(s.Medium), s.Cursor(s.CursorPointer),
 					s.Hover(s.Background(colHover), s.TextColor(colTextBase)),
 					animMicro,
 				)
@@ -1980,7 +2049,7 @@ func (a *App) buildPlayerDock(activePlan *ui.Memo[core.RenderResult]) {
 					Label("循环切换倍速").
 					Tooltip("点击循环切换 0.75× / 1.00× / 1.25× / 0.50×").
 					Style(
-						s.Height(s.Fill), s.Padding(0, 7),
+						s.Height(s.Fill), s.Padding(0, 8),
 						s.Align(s.Center), s.Justify(s.Center),
 						s.Cursor(s.CursorPointer),
 						s.Hover(s.Background(colHover)),
@@ -1990,7 +2059,7 @@ func (a *App) buildPlayerDock(activePlan *ui.Memo[core.RenderResult]) {
 					Children(func() {
 						ui.Text(func() string {
 							return fmt.Sprintf("%.2f×", a.speed.Get())
-						}).Style(s.Font(fontMono), s.FontSize(11.5), s.FontWeight(s.Medium), s.TextColor(colTextBase), s.NoWrap(true))
+						}).Style(s.Font(fontMono), s.FontSize(a.fsCaption), s.FontWeight(s.Medium), s.TextColor(colTextBase), s.NoWrap(true))
 					})
 				ui.ButtonBase().Label("加速").Tooltip("提高 0.05× 倍速").Style(stepBtn).OnClick(func() { a.adjustSpeed(0.05) }).Children(func() {
 					ui.Text("+")
@@ -2016,7 +2085,7 @@ func (a *App) buildPlayerDock(activePlan *ui.Memo[core.RenderResult]) {
 					}
 				}).
 				Children(func() {
-					ui.Icon(svgSpeaker).Style(s.Width(13), s.Height(13))
+					ui.Icon(svgSpeaker).Style(s.Width(14), s.Height(14))
 					ui.Text(func() string {
 						if a.auditionID.Get() != "" {
 							return "停止"
@@ -2031,8 +2100,8 @@ func (a *App) buildPlayerDock(activePlan *ui.Memo[core.RenderResult]) {
 func (a *App) buildCommandPalette() {
 	ui.Dialog(a.cmdOpen, func(panel ui.Element) {
 		panel.Label("快捷命令与曲目搜索").Style(
-			s.Width(500),
-			s.Padding(12),
+			s.Width(540),
+			s.Padding(14),
 			s.Radius(14),
 			s.Gap(10),
 			s.Background(colWorkspace),
@@ -2056,7 +2125,6 @@ func (a *App) buildCommandPalette() {
 			return out
 		}, nil)
 
-		// Auto-focused search field
 		ui.SearchField(a.cmdQuery).
 			Placeholder("输入曲名快速切换，或选择下方快捷操作…").
 			OnSubmit(func() {
@@ -2068,11 +2136,11 @@ func (a *App) buildCommandPalette() {
 				}
 			}).
 			Label("搜索曲目").
-			Style(s.Width(s.Fill), s.Height(36), s.Radius(9), s.FontSize(13)).
+			Style(s.Width(s.Fill), s.Height(38), s.Radius(9), s.FontSize(a.fsControl)).
 			Focus()
 
 		itemStyle := s.Of(
-			s.Width(s.Fill), s.Height(36), s.Padding(0, 10), s.Radius(8),
+			s.Width(s.Fill), s.Height(40), s.Padding(0, 12), s.Radius(8),
 			s.Align(s.Center), s.Justify(s.SpaceBetween),
 			s.Background(s.Transparent), s.TextColor(colTextBase),
 			s.Cursor(s.CursorPointer), s.Hover(s.Background(colHover)),
@@ -2080,19 +2148,19 @@ func (a *App) buildCommandPalette() {
 		)
 
 		ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
-			ui.Text("曲库曲目").Style(s.FontSize(11), s.FontWeight(s.Medium), s.TextColor(colTextMuted), s.Padding(4, 10, 2, 10))
+			ui.Text("曲库曲目").Style(s.FontSize(a.fsCaption), s.FontWeight(s.Medium), s.TextColor(colTextMuted), s.Padding(4, 12, 2, 12))
 			ui.For(matches, func(sng core.Song) string { return sng.ID }, func(sng core.Song) {
 				ui.Row().Style(itemStyle).OnClick(func() {
 					a.selectedID.Set(sng.ID)
 					a.activeTab.Set(TabLibrary)
 					a.cmdOpen.Set(false)
 				}).Children(func() {
-					ui.Row().Style(s.Align(s.Center), s.Gap(8), s.MinWidth(0), s.Grow(1)).Children(func() {
-						ui.Icon(svgNavLibrary).Style(s.Width(14), s.Height(14), s.TextColor(colTextMuted), s.NoShrink(true))
-						ui.Text(sng.Title).Style(s.FontSize(13), s.SingleLine(true))
+					ui.Row().Style(s.Align(s.Center), s.Gap(9), s.MinWidth(0), s.Grow(1)).Children(func() {
+						ui.Icon(svgNavLibrary).Style(s.Width(15), s.Height(15), s.TextColor(colTextMuted), s.NoShrink(true))
+						ui.Text(sng.Title).Style(s.FontSize(a.fsBody), s.FontWeight(s.Medium), s.SingleLine(true))
 					})
 					ui.Text(fmt.Sprintf("%s%d · %d BPM", sng.Tonic, sng.Octave, sng.BPM)).Style(
-						s.Font(fontMono), s.FontSize(11), s.TextColor(colTextMuted), s.NoWrap(true),
+						s.Font(fontMono), s.FontSize(a.fsCaption), s.TextColor(colTextSec), s.NoWrap(true),
 					)
 				})
 			})
@@ -2101,17 +2169,17 @@ func (a *App) buildCommandPalette() {
 		ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(colBorderLight))
 
 		ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
-			ui.Text("快捷操作").Style(s.FontSize(11), s.FontWeight(s.Medium), s.TextColor(colTextMuted), s.Padding(2, 10, 2, 10))
+			ui.Text("快捷操作").Style(s.FontSize(a.fsCaption), s.FontWeight(s.Medium), s.TextColor(colTextMuted), s.Padding(2, 12, 2, 12))
 			cmdRow := func(icon *ui.SVG, label, hint string, fn func()) {
 				ui.Row().Style(itemStyle).OnClick(func() {
 					a.cmdOpen.Set(false)
 					fn()
 				}).Children(func() {
-					ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-						ui.Icon(icon).Style(s.Width(14), s.Height(14), s.TextColor(colTextMuted))
-						ui.Text(label).Style(s.FontSize(12.5))
+					ui.Row().Style(s.Align(s.Center), s.Gap(9)).Children(func() {
+						ui.Icon(icon).Style(s.Width(15), s.Height(15), s.TextColor(colTextMuted))
+						ui.Text(label).Style(s.FontSize(a.fsControl), s.FontWeight(s.Medium))
 					})
-					ui.Text(hint).Style(s.Font(fontMono), s.FontSize(11), s.TextColor(colTextMuted))
+					ui.Text(hint).Style(s.Font(fontMono), s.FontSize(a.fsCaption), s.TextColor(colTextMuted))
 				})
 			}
 			cmdRow(svgNavImport, "导入本地 MIDI / 简谱文件", "Import", a.importFilesDialog)

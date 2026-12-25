@@ -104,6 +104,11 @@ func (l *LibraryStore) LoadAll() string {
 			_ = l.SaveSettings()
 		} else {
 			cfg.Speed = clampFloat(cfg.Speed, 0.50, 2.00)
+			if cfg.UIScale <= 0 {
+				cfg.UIScale = 1.0
+			} else {
+				cfg.UIScale = clampFloat(cfg.UIScale, 0.90, 1.25)
+			}
 			cfg.Transpose = clampInt(cfg.Transpose, -12, 12)
 			cfg.CountdownSec = clampInt(cfg.CountdownSec, 0, 10)
 			if cfg.Hotkeys.PlayPause == "" && cfg.Hotkeys.Resume == "" && cfg.Hotkeys.Stop == "" {

@@ -70,6 +70,7 @@ func DefaultHotkeyConfig() HotkeyConfig {
 type AppSettings struct {
 	DarkTheme    bool         `json:"darkTheme"`
 	AccentPreset string       `json:"accentPreset,omitempty"`
+	UIScale      float64      `json:"uiScale,omitempty"`
 	Speed        float64      `json:"speed"`
 	Transpose    int          `json:"transpose"`
 	HalfStep     bool         `json:"halfStep"`
@@ -84,6 +85,7 @@ func DefaultAppSettings() AppSettings {
 	return AppSettings{
 		DarkTheme:    false,
 		AccentPreset: "mono",
+		UIScale:      1.0,
 		Speed:        0.75,
 		Transpose:    0,
 		HalfStep:     true,

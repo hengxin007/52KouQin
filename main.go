@@ -10,6 +10,9 @@ import (
 )
 
 func main() {
+	// Runtime Per-Monitor V2 DPI safeguard (in addition to embedded app.manifest)
+	core.EnsurePerMonitorV2DPI()
+
 	mygo.App.SetName("52KouQing")
 	mygo.App.SetVersion("1.0.0")
 
@@ -49,10 +52,10 @@ func main() {
 	mygo.App.WhenReady(func() {
 		mainWin = mygo.NewWindow(mygo.WindowOptions{
 			Title:             "52KouQing",
-			Width:             980,
-			Height:            660,
-			MinWidth:          820,
-			MinHeight:         540,
+			Width:             1060,
+			Height:            720,
+			MinWidth:          880,
+			MinHeight:         580,
 			TitleBarStyle:     mygo.TitleBarHidden,
 			HideWindowButtons: true,
 			Content:           ui.View(application.View),

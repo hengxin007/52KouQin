@@ -1,25 +1,69 @@
 package app
 
 import (
+	"math"
 	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-// Kano Desktop UI Design System — WinUI-3-meets-Claude minimalist aesthetic.
-// Strictly layered neutral Zinc surfaces, editorial Noto Serif SC headings,
-// crisp Noto Sans SC UI copy, Cascadia Mono telemetry, and expo-out motion.
+// Kano Desktop UI Design System — Multi-DPI 1K / 2K / 4K Crispness Policy.
+// Calibrated for Direct3D 11 GPU grayscale anti-aliasing: deepened neutral Zinc ink,
+// >= 12.5 DIP floor at 100% scale, Medium (500) weight for primary items, and user uiScale.
 const (
 	fontDisplaySerif = "Noto Serif SC"
 	fontUISans       = "Noto Sans SC"
 	fontMono         = "Cascadia Mono"
 
-	kanoTitleBarH = 40
-	kanoRailW     = 58
-	kanoControlXS = 28
-	kanoControlSM = 32
+	kanoTitleBarH  = 44
+	kanoRailW      = 58
+	kanoControlXS  = 32
+	kanoControlSM  = 34
+	kanoTableRowH  = 45
+	kanoPlayerBarH = 74
 )
+
+// TypeScale holds calibrated DIP font sizes for a user uiScale (0.9 / 1.0 / 1.1 / 1.25).
+type TypeScale struct {
+	Hero    float32 // 29 at 100%
+	Title   float32 // 18 at 100%
+	Body    float32 // 14.5 at 100%
+	Control float32 // 13.5 at 100%
+	Caption float32 // 12.5 at 100%
+}
+
+// ResolveTypeScale returns crisp DIP typography calibrated for 1K / 2K / 4K GPU rendering.
+func ResolveTypeScale(uiScale float64) TypeScale {
+	if uiScale <= 0 {
+		uiScale = 1.0
+	}
+	clampMin := func(v, floor float64) float32 {
+		if v < floor {
+			return float32(floor)
+		}
+		return float32(math.Round(v*2) / 2)
+	}
+	return TypeScale{
+		Hero:    float32(math.Round(29.0 * uiScale)),
+		Title:   float32(math.Round(18.0 * uiScale)),
+		Body:    clampMin(14.5*uiScale, 13.5),
+		Control: clampMin(13.5*uiScale, 13.0),
+		Caption: clampMin(12.5*uiScale, 12.0),
+	}
+}
+
+type scaleOption struct {
+	Value float64
+	Label string
+}
+
+var uiScaleOptions = []scaleOption{
+	{Value: 0.90, Label: "90%"},
+	{Value: 1.00, Label: "100%"},
+	{Value: 1.10, Label: "110%"},
+	{Value: 1.25, Label: "125%"},
+}
 
 // Expo-out motion curves matching Kano's animation choreography.
 var (
@@ -53,7 +97,7 @@ var (
 	)
 )
 
-// Layered neutral Zinc adaptive color tokens (zero bindings required at paint time).
+// Layered neutral Zinc adaptive color tokens with deepened text contrast for GPU clarity.
 var (
 	colShell        = s.LightDark(s.Hex("#f3f3f5"), s.Hex("#131315"))
 	colWorkspace    = s.LightDark(s.Hex("#ffffff"), s.Hex("#212124"))
@@ -66,10 +110,10 @@ var (
 	colBorderLight  = s.LightDark(s.Hex("#ececef"), s.Hex("#2c2c31"))
 	colBorderCtrl   = s.LightDark(s.Hex("#d7d7dc"), s.Hex("#45454c"))
 	colBorderHover  = s.LightDark(s.Hex("#a3a3ad"), s.Hex("#6e6e78"))
-	colTextBase     = s.LightDark(s.Hex("#242426"), s.Hex("#ececee"))
-	colTextSec      = s.LightDark(s.Hex("#626269"), s.Hex("#adadb5"))
-	colTextMuted    = s.LightDark(s.Hex("#6b6b73"), s.Hex("#96969f"))
-	colTextDesc     = s.LightDark(s.Hex("#85858b"), s.Hex("#8e8e98"))
+	colTextBase     = s.LightDark(s.Hex("#18181b"), s.Hex("#f0f0f2"))
+	colTextSec      = s.LightDark(s.Hex("#52525b"), s.Hex("#b4b4bd"))
+	colTextMuted    = s.LightDark(s.Hex("#63636e"), s.Hex("#9898a2"))
+	colTextDesc     = s.LightDark(s.Hex("#63636e"), s.Hex("#9898a2"))
 	colDotSuccess   = s.LightDark(s.Hex("#299f51"), s.Hex("#35c264"))
 	colDotWarning   = s.LightDark(s.Hex("#b37824"), s.Hex("#db932e"))
 	colDotDanger    = s.LightDark(s.Hex("#d64343"), s.Hex("#f7796d"))
@@ -78,12 +122,12 @@ var (
 	colWhite        = s.Hex("#ffffff")
 	colMidiTileBg   = s.LightDark(s.Hex("#ffffff"), s.Hex("#f4f4f6"))
 	colGitHubTileBg = s.LightDark(s.Hex("#18181b"), s.Hex("#0e0e11"))
-	colTagLowBg     = s.LightDark(s.Hex("#f1f5f9"), s.Hex("#282c36"))
-	colTagLowFg     = s.LightDark(s.Hex("#3b5bdb"), s.Hex("#91a7ff"))
-	colTagSharpBg   = s.LightDark(s.Hex("#faf5eb"), s.Hex("#332c20"))
-	colTagSharpFg   = s.LightDark(s.Hex("#a66316"), s.Hex("#e8b35a"))
-	colTagHighBg    = s.LightDark(s.Hex("#eef7f1"), s.Hex("#1f3026"))
-	colTagHighFg    = s.LightDark(s.Hex("#1d7a46"), s.Hex("#6bd498"))
+	colTagLowBg     = s.LightDark(s.Hex("#eef2ff"), s.Hex("#282c3a"))
+	colTagLowFg     = s.LightDark(s.Hex("#364fc7"), s.Hex("#9cb0ff"))
+	colTagSharpBg   = s.LightDark(s.Hex("#fdf4e3"), s.Hex("#362e20"))
+	colTagSharpFg   = s.LightDark(s.Hex("#9a5b13"), s.Hex("#f0bd65"))
+	colTagHighBg    = s.LightDark(s.Hex("#ebf7ef"), s.Hex("#1e3126"))
+	colTagHighFg    = s.LightDark(s.Hex("#166534"), s.Hex("#74db9e"))
 )
 
 type accentOption struct {
@@ -140,13 +184,14 @@ func findAccent(id string) accentOption {
 	return accentOptions[0]
 }
 
-// buildKanoThemes builds Light & Dark MyGo themes strictly following Kano's Zinc palette.
-func buildKanoThemes(accentID string) (*ui.Theme, *ui.Theme) {
+// buildKanoThemes builds Light & Dark MyGo themes with deepened contrast & calibrated base FontSize.
+func buildKanoThemes(accentID string, uiScale float64) (*ui.Theme, *ui.Theme) {
 	ac := findAccent(accentID)
+	ts := ResolveTypeScale(uiScale)
 
 	light := *ui.LightTheme()
 	light.Font = fontUISans
-	light.FontSize = 13
+	light.FontSize = ts.Control
 	light.Radius = 8
 	light.Background = s.Hex("#ffffff")
 	light.Surface = s.Hex("#f7f7f8")
@@ -154,8 +199,8 @@ func buildKanoThemes(accentID string) (*ui.Theme, *ui.Theme) {
 	light.SurfacePressed = s.Hex("#e6e6ea")
 	light.Border = s.Hex("#e4e4e7")
 	light.BorderStrong = s.Hex("#d7d7dc")
-	light.Text = s.Hex("#242426")
-	light.TextMuted = s.Hex("#6b6b73")
+	light.Text = s.Hex("#18181b")
+	light.TextMuted = s.Hex("#63636e")
 	light.Accent = ac.LightBase
 	light.AccentHover = ac.LightHover
 	light.AccentPressed = ac.LightHover
@@ -165,7 +210,7 @@ func buildKanoThemes(accentID string) (*ui.Theme, *ui.Theme) {
 
 	dark := *ui.DarkTheme()
 	dark.Font = fontUISans
-	dark.FontSize = 13
+	dark.FontSize = ts.Control
 	dark.Radius = 8
 	dark.Background = s.Hex("#212124")
 	dark.Surface = s.Hex("#2c2c30")
@@ -173,8 +218,8 @@ func buildKanoThemes(accentID string) (*ui.Theme, *ui.Theme) {
 	dark.SurfacePressed = s.Hex("#3c3c43")
 	dark.Border = s.Hex("#35353a")
 	dark.BorderStrong = s.Hex("#48484e")
-	dark.Text = s.Hex("#ececee")
-	dark.TextMuted = s.Hex("#96969f")
+	dark.Text = s.Hex("#f0f0f2")
+	dark.TextMuted = s.Hex("#9898a2")
 	dark.Accent = ac.DarkBase
 	dark.AccentHover = ac.DarkHover
 	dark.AccentPressed = ac.DarkHover
