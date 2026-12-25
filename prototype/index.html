@@ -1,0 +1,2043 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light">
+  <title>52KouQing · 三角洲口琴播放器 — Win32 交互原型</title>
+  <script>
+    try {
+      const saved = localStorage.getItem('52kq_scheme');
+      if (saved === 'light' || saved === 'dark' || saved === 'light dark') {
+        document.querySelector('meta[name="color-scheme"]').content = saved;
+      }
+    } catch (_) {}
+  </script>
+  <style>
+    /* ========================================================================
+       Win11 Fluent Light (Default) + Dark Tokens — NetEase / KuGou Inspired
+       100% Native Win32 + Direct2D / DirectWrite Buildable
+       ======================================================================== */
+    :root {
+      color-scheme: light dark;
+
+      --win-bg: light-dark(#f6f7f9, #151921);
+      --sidebar-bg: light-dark(#f9fafb, #191e28);
+      --card-bg: light-dark(#ffffff, #1d232f);
+      --card-subtle: light-dark(#f4f6f9, #171c25);
+      --row-zebra: light-dark(#fafbfd, rgba(255, 255, 255, 0.02));
+      --hover-bg: light-dark(#eef2f7, #262e3d);
+      --selected-soft: light-dark(#e8f1fd, rgba(47, 129, 247, 0.18));
+
+      --border: light-dark(#e5e8ee, rgba(255, 255, 255, 0.08));
+      --border-strong: light-dark(#cfd6e1, rgba(255, 255, 255, 0.15));
+      --border-win: light-dark(rgba(15, 23, 42, 0.14), rgba(255, 255, 255, 0.14));
+
+      --text: light-dark(#181d26, #edf2f7);
+      --text-2: light-dark(#4b5563, #a5b3c3);
+      --text-3: light-dark(#6b7280, #8a99ad);
+
+      --primary: light-dark(#1a73e8, #2f81f7);
+      --primary-hover: light-dark(#155ec0, #4493f8);
+      --accent-text: light-dark(#1565c0, #60a5fa);
+
+      --warn-bg: light-dark(#fff8e1, rgba(245, 158, 11, 0.14));
+      --warn-border: light-dark(#f3df9b, rgba(245, 158, 11, 0.34));
+      --warn-text: light-dark(#7c5200, #fcd34d);
+
+      --ok-text: light-dark(#0f766e, #34d399);
+      --err-text: light-dark(#c62828, #f87171);
+      --err-bg: light-dark(#fef2f2, rgba(248, 113, 113, 0.14));
+
+      --track-bg: light-dark(#e2e7ef, #2b3443);
+      --input-bg: light-dark(#ffffff, #131720);
+
+      --font-sans: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+      --font-mono: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+
+      &:has(> head > meta[name="color-scheme"][content="light"]) { color-scheme: light; }
+      &:has(> head > meta[name="color-scheme"][content="dark"]) { color-scheme: dark; }
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      font-family: var(--font-sans);
+      font-size: 13px;
+      line-height: 1.5;
+      color: var(--text);
+      background: #0f131a;
+      overflow: hidden;
+      user-select: none;
+    }
+
+    :focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        transition-duration: 0.01ms !important;
+      }
+    }
+
+    /* ========================================================================
+       Sandbox Top Bar & Simulated Desktop Viewport
+       ======================================================================== */
+    .sandbox-shell {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      width: 100vw;
+      overflow: hidden;
+    }
+
+    .sandbox-bar {
+      min-height: 38px;
+      flex: 0 0 auto;
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      padding: 5px 12px;
+      background: #11151d;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+      color: #cbd5e1;
+      font-size: 11.5px;
+      z-index: 50;
+    }
+    .sb-badge {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 2px 9px; border-radius: 999px;
+      background: rgba(47, 129, 247, 0.18);
+      border: 1px solid rgba(96, 165, 250, 0.35);
+      color: #93c5fd; font-weight: 600;
+    }
+    .sb-sep { width: 1px; height: 16px; background: rgba(255,255,255,0.12); margin: 0 2px; }
+    .sb-group { display: inline-flex; align-items: center; gap: 5px; }
+    .sb-label { color: #8a99ad; font-size: 11px; }
+    .sb-btn {
+      height: 25px; padding: 0 8px; border-radius: 5px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(255, 255, 255, 0.05);
+      color: #e2e8f0; font-family: inherit; font-size: 11.5px;
+      cursor: pointer; display: inline-flex; align-items: center; gap: 4px;
+    }
+    .sb-btn:hover { background: rgba(255, 255, 255, 0.11); }
+    .sb-btn.active { background: rgba(47, 129, 247, 0.25); border-color: rgba(96, 165, 250, 0.6); color: #dbeafe; }
+    .sb-btn.game-fg { background: rgba(16, 185, 129, 0.2); border-color: rgba(52, 211, 153, 0.55); color: #a7f3d0; }
+    .sb-btn kbd {
+      font-family: var(--font-mono); font-size: 10px; padding: 0 4px; border-radius: 3px;
+      background: rgba(0,0,0,0.35); border: 1px solid rgba(255,255,255,0.16); color: #93c5fd;
+    }
+
+    .desktop-stage {
+      flex: 1 1 auto;
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px 20px 54px;
+      overflow: hidden;
+      background:
+        radial-gradient(ellipse 75% 65% at 22% 18%, rgba(59, 130, 246, 0.18), transparent 60%),
+        radial-gradient(ellipse 65% 60% at 80% 82%, rgba(99, 102, 241, 0.16), transparent 60%),
+        linear-gradient(155deg, #161e2e 0%, #0f1520 55%, #121824 100%);
+      transition: background 0.25s;
+    }
+    .desktop-stage.scene-game {
+      background:
+        radial-gradient(circle at 50% 45%, rgba(245, 158, 11, 0.08), transparent 45%),
+        linear-gradient(180deg, #0b1116 0%, #131c22 50%, #0d1318 100%);
+    }
+    .game-backdrop {
+      position: absolute; inset: 0; pointer-events: none; opacity: 0;
+      transition: opacity 0.2s; font-family: var(--font-mono);
+    }
+    .desktop-stage.scene-game .game-backdrop { opacity: 1; }
+    .game-grid {
+      position: absolute; inset: 0;
+      background-image:
+        linear-gradient(rgba(96, 165, 250, 0.04) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(96, 165, 250, 0.04) 1px, transparent 1px);
+      background-size: 48px 48px;
+    }
+    .game-compass {
+      position: absolute; top: 14px; left: 50%; transform: translateX(-50%);
+      padding: 3px 18px; border-bottom: 1px solid rgba(96, 165, 250, 0.28);
+      font-size: 11px; letter-spacing: 0.2em; color: rgba(191, 219, 254, 0.55);
+    }
+    .game-click-target {
+      position: absolute; left: 20px; top: 14px; padding: 6px 11px; border-radius: 6px;
+      border: 1px dashed rgba(52, 211, 153, 0.45); background: rgba(16, 185, 129, 0.12);
+      color: rgba(167, 243, 208, 0.88); font-size: 11.5px; pointer-events: auto; cursor: crosshair;
+    }
+
+    .sendinput-monitor {
+      position: absolute; right: 18px; bottom: 12px;
+      display: flex; align-items: center; gap: 5px;
+      padding: 5px 9px; border-radius: 8px;
+      background: rgba(12, 16, 23, 0.88); border: 1px solid rgba(255, 255, 255, 0.12);
+      font-family: var(--font-mono); font-size: 11px; color: #94a3b8; z-index: 40;
+    }
+    .vk-pill {
+      min-width: 22px; height: 21px; padding: 0 5px; border-radius: 4px;
+      border: 1px solid rgba(255,255,255,0.12); background: rgba(255,255,255,0.04);
+      display: inline-flex; align-items: center; justify-content: center;
+      font-weight: 600; color: #94a3b8;
+    }
+    .vk-pill.lit { background: #3b82f6; border-color: #93c5fd; color: #fff; box-shadow: 0 0 10px rgba(59,130,246,0.7); }
+    .vk-pill.mod.lit { background: #f59e0b; border-color: #fde68a; color: #1a1204; box-shadow: 0 0 10px rgba(245,158,11,0.7); }
+
+    /* ========================================================================
+       MAIN WIN32 WINDOW (960 x 600 — Final Refined Layout)
+       ======================================================================== */
+    .win32-window {
+      width: min(960px, calc(100vw - 36px));
+      height: min(600px, calc(100vh - 118px));
+      min-width: 780px;
+      min-height: 490px;
+      display: flex;
+      flex-direction: column;
+      border-radius: 10px;
+      background: var(--win-bg);
+      border: 1px solid var(--border-win);
+      box-shadow: 0 22px 58px rgba(0, 0, 0, 0.48), 0 2px 10px rgba(0, 0, 0, 0.22);
+      overflow: hidden;
+      position: relative;
+      z-index: 10;
+    }
+
+    /* 1. Titlebar (40px — Search bar right-aligned beside utility buttons) */
+    .titlebar {
+      height: 40px;
+      flex: 0 0 40px;
+      display: flex;
+      align-items: center;
+      padding-left: 14px;
+      background: var(--card-bg);
+      border-bottom: 1px solid var(--border);
+      gap: 10px;
+    }
+    .titlebar-left {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--text);
+      flex: 0 0 auto;
+    }
+    .app-icon {
+      width: 22px; height: 22px; border-radius: 6px;
+      background: linear-gradient(135deg, #1a73e8, #0ea5e9);
+      color: #fff; display: grid; place-items: center;
+    }
+
+    /* Right-aligned search pill */
+    .title-search {
+      margin-left: auto;
+      position: relative;
+      width: 210px;
+      display: flex;
+      align-items: center;
+    }
+    .title-search svg {
+      position: absolute;
+      left: 10px;
+      color: var(--text-3);
+      pointer-events: none;
+    }
+    .title-search input {
+      width: 100%;
+      height: 27px;
+      padding: 0 11px 0 30px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--card-subtle);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 12px;
+    }
+    .title-search input:focus {
+      outline: none;
+      border-color: var(--primary);
+      background: var(--input-bg);
+    }
+
+    .titlebar-right {
+      display: flex;
+      align-items: center;
+      height: 100%;
+      flex: 0 0 auto;
+    }
+    .tb-quiet {
+      height: 26px; padding: 0 8px; margin-right: 3px; border-radius: 5px;
+      border: 1px solid transparent; background: transparent;
+      color: var(--text-2); font-family: inherit; font-size: 11.5px;
+      cursor: pointer; display: inline-flex; align-items: center; gap: 5px;
+    }
+    .tb-quiet:hover { background: var(--hover-bg); color: var(--text); }
+    .tb-quiet.active {
+      background: var(--selected-soft); color: var(--accent-text);
+      border-color: rgba(26, 115, 232, 0.28); font-weight: 500;
+    }
+    .cap-group { display: flex; height: 100%; margin-left: 4px; }
+    .cap-btn {
+      width: 42px; height: 100%; border: none; background: transparent;
+      color: var(--text-2); display: grid; place-items: center; cursor: pointer;
+    }
+    .cap-btn:hover { background: var(--hover-bg); color: var(--text); }
+    .cap-btn.close:hover { background: #e81123; color: #fff; }
+
+    /* 2. Calm Disclaimer Strip */
+    .warn-strip {
+      padding: 6px 14px;
+      background: var(--warn-bg);
+      border-bottom: 1px solid var(--warn-border);
+      color: var(--warn-text);
+      font-size: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex: 0 0 auto;
+    }
+    .gate-pill {
+      font-size: 11px; padding: 1px 8px; border-radius: 999px;
+      background: rgba(0, 0, 0, 0.07); color: var(--warn-text);
+      white-space: nowrap; display: none;
+    }
+    .gate-pill.visible { display: inline-block; }
+
+    /* 3. Split Body: LEFT Settings Sidebar (292px) | RIGHT Wide Song Table (1fr) */
+    .main-split {
+      flex: 1 1 auto;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 292px 1fr;
+    }
+
+    /* LEFT PANEL: 演奏设置 */
+    .left-settings {
+      background: var(--sidebar-bg);
+      border-right: 1px solid var(--border);
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      overflow-y: auto;
+    }
+    .panel-title {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    .set-group { display: flex; flex-direction: column; gap: 9px; }
+    .set-row {
+      display: grid;
+      grid-template-columns: 64px 1fr;
+      align-items: center;
+      gap: 8px;
+    }
+    .set-row label { font-size: 12.5px; color: var(--text-2); font-weight: 500; }
+
+    .select, .input {
+      height: 30px;
+      padding: 0 8px;
+      border-radius: 6px;
+      border: 1px solid var(--border-strong);
+      background: var(--input-bg);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 12.5px;
+    }
+    .select:focus, .input:focus {
+      outline: none;
+      border-color: var(--primary);
+      box-shadow: 0 0 0 2px rgba(26, 115, 232, 0.14);
+    }
+
+    .speed-row { display: flex; align-items: center; gap: 8px; }
+    .speed-row input[type="number"] {
+      width: 78px;
+      font-family: var(--font-mono);
+      font-weight: 600;
+    }
+
+    .check-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .chip-chk {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 4px 9px; border-radius: 6px;
+      border: 1px solid var(--border); background: var(--card-bg);
+      font-size: 12px; color: var(--text-2); cursor: pointer;
+    }
+    .chip-chk input { margin: 0; accent-color: var(--primary); cursor: pointer; }
+
+    .side-info-card {
+      padding: 10px 11px;
+      border-radius: 8px;
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      font-size: 12px;
+      color: var(--text-2);
+    }
+    .side-summary { color: var(--text); line-height: 1.55; }
+    .side-keys {
+      padding-top: 7px;
+      border-top: 1px dashed var(--border);
+      color: var(--text-3);
+      font-size: 11.5px;
+      line-height: 1.65;
+    }
+    .side-keys code {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      padding: 1px 4px;
+      border-radius: 3px;
+      background: var(--card-subtle);
+      color: var(--text-2);
+    }
+
+    .hotkey-card {
+      padding: 9px 11px;
+      border-radius: 8px;
+      background: var(--selected-soft);
+      border: 1px solid rgba(26, 115, 232, 0.22);
+      font-size: 12px;
+      line-height: 1.65;
+      color: var(--accent-text);
+      font-weight: 600;
+    }
+    .hotkey-card .sub {
+      display: block;
+      font-weight: 500;
+      color: var(--text-2);
+      font-size: 11.5px;
+      margin-top: 2px;
+    }
+
+    .side-footnote {
+      margin-top: auto;
+      font-size: 11px;
+      color: var(--text-3);
+      line-height: 1.5;
+    }
+
+    /* RIGHT PANEL: 宽敞曲库列表 */
+    .right-library {
+      background: var(--card-bg);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+
+    .lib-header {
+      padding: 12px 18px 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      border-bottom: 1px solid var(--border);
+      flex: 0 0 auto;
+    }
+    .lib-title-wrap { display: flex; align-items: baseline; gap: 8px; }
+    .lib-title-wrap h1 { margin: 0; font-size: 16px; font-weight: 700; color: var(--text); }
+    .lib-badge { font-family: var(--font-mono); font-size: 11.5px; color: var(--text-3); }
+    .lib-toolbar { display: flex; align-items: center; gap: 6px; }
+
+    .btn {
+      height: 29px; padding: 0 11px; border-radius: 6px;
+      border: 1px solid var(--border-strong); background: var(--card-bg);
+      color: var(--text); font-family: inherit; font-size: 12px; font-weight: 500;
+      cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+      transition: background 0.12s, border-color 0.12s; white-space: nowrap;
+    }
+    .btn:hover:not(:disabled) { background: var(--hover-bg); border-color: var(--primary); }
+    .btn:disabled { opacity: 0.42; cursor: not-allowed; }
+    .btn-primary { background: var(--primary); border-color: transparent; color: #fff; font-weight: 600; }
+    .btn-primary:hover:not(:disabled) { background: var(--primary-hover); border-color: transparent; color: #fff; }
+
+    /* Spacious Song Table — Only Audition button in 操作 column */
+    .table-head {
+      display: grid;
+      grid-template-columns: 36px 1fr 78px 104px 54px 48px;
+      align-items: center;
+      padding: 7px 18px;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--text-3);
+      border-bottom: 1px solid var(--border);
+      background: var(--card-subtle);
+      flex: 0 0 auto;
+    }
+    .song-table-body {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 4px 8px 8px;
+    }
+
+    .track-row {
+      display: grid;
+      grid-template-columns: 28px 1fr 78px 104px 54px 48px;
+      align-items: center;
+      height: 40px;
+      padding: 0 10px;
+      border-radius: 7px;
+      cursor: pointer;
+      font-size: 13px;
+      color: var(--text);
+      transition: background 0.1s;
+      position: relative;
+    }
+    .track-row:nth-child(even) { background: var(--row-zebra); }
+    .track-row:hover { background: var(--hover-bg); }
+    .track-row.selected {
+      background: var(--selected-soft);
+      color: var(--accent-text);
+      font-weight: 600;
+    }
+    .track-row.selected::before {
+      content: "";
+      position: absolute;
+      left: 0; top: 9px; bottom: 9px;
+      width: 3px; border-radius: 2px;
+      background: var(--primary);
+    }
+
+    .tr-num { font-family: var(--font-mono); font-size: 11.5px; color: var(--text-3); }
+    .track-row.selected .tr-num { color: var(--accent-text); }
+    .tr-title {
+      min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      padding-right: 12px; display: flex; align-items: center;
+    }
+    .tr-title span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .tr-meta { font-family: var(--font-mono); font-size: 11.5px; color: var(--text-2); }
+    .tr-mods { display: flex; align-items: center; gap: 4px; }
+    .mod-tag {
+      padding: 1px 5px; border-radius: 4px;
+      background: var(--card-subtle); border: 1px solid var(--border);
+      color: var(--text-2); font-size: 10.5px; white-space: nowrap; line-height: 1.4;
+    }
+    .tr-dur { font-family: var(--font-mono); font-size: 12px; color: var(--text-3); text-align: right; padding-right: 6px; }
+    .tr-ops {
+      display: flex; align-items: center; justify-content: center;
+      opacity: 0.35; transition: opacity 0.12s;
+    }
+    .track-row:hover .tr-ops,
+    .track-row.selected .tr-ops { opacity: 1; }
+    .row-icon-btn {
+      width: 28px; height: 28px; border-radius: 6px;
+      border: 1px solid transparent; background: transparent;
+      color: var(--text-2); cursor: pointer; display: grid; place-items: center;
+    }
+    .row-icon-btn:hover {
+      background: var(--card-bg);
+      border-color: var(--border-strong);
+      color: var(--primary);
+    }
+
+    /* 4. Bottom Unified Player Bar (Cleanly Rebalanced without Opacity Slider) */
+    .player-bar {
+      height: 68px;
+      flex: 0 0 68px;
+      background: var(--card-bg);
+      border-top: 1px solid var(--border);
+      padding: 0 18px;
+      display: grid;
+      grid-template-columns: 248px 1fr 188px;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .pb-now { min-width: 0; display: flex; align-items: center; gap: 10px; }
+    .pb-disc {
+      width: 38px; height: 38px; border-radius: 8px;
+      background: linear-gradient(135deg, #1a73e8, #0ea5e9);
+      color: #fff; display: grid; place-items: center; flex: 0 0 38px;
+      box-shadow: 0 4px 12px rgba(26, 115, 232, 0.25);
+    }
+    .pb-meta { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+    .pb-title {
+      font-size: 13px; font-weight: 700; color: var(--text);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .pb-status {
+      font-size: 11.5px; color: var(--text-3);
+      display: flex; align-items: center; gap: 5px;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+
+    .dot { width: 7px; height: 7px; flex: 0 0 7px; border-radius: 50%; background: var(--text-3); }
+    .dot.countdown { background: #f59e0b; box-shadow: 0 0 6px #f59e0b; }
+    .dot.playing { background: #10b981; box-shadow: 0 0 6px #10b981; }
+    .dot.paused { background: var(--primary); }
+
+    .pb-center { display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 0; }
+    .pb-controls { display: flex; align-items: center; gap: 8px; }
+    .btn-play-pill { height: 32px; padding: 0 18px; border-radius: 999px; font-size: 12.5px; min-width: 152px; }
+    .btn-stop-pill { height: 32px; padding: 0 14px; border-radius: 999px; font-size: 12px; }
+    .btn-round { width: 30px; height: 30px; padding: 0; border-radius: 50%; }
+
+    .pb-progress {
+      width: 100%; max-width: 450px;
+      display: flex; align-items: center; gap: 8px;
+      font-family: var(--font-mono); font-size: 11px; color: var(--text-3);
+    }
+    .pb-track { flex: 1 1 auto; height: 5px; border-radius: 999px; background: var(--track-bg); position: relative; overflow: hidden; }
+    .pb-fill { height: 100%; width: 0%; border-radius: 999px; background: linear-gradient(90deg, #1a73e8, #0ea5e9); transition: width 0.08s linear; }
+    .bp-tick { position: absolute; top: 0; bottom: 0; width: 2.5px; background: #f59e0b; display: none; }
+
+    /* Cleanly rebalanced Right Zone: Quick Speed Pill + Audition Button */
+    .pb-right {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+    .speed-pill {
+      height: 31px;
+      padding: 0 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border-strong);
+      background: var(--card-subtle);
+      color: var(--text-2);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .speed-pill:hover { background: var(--hover-bg); border-color: var(--primary); color: var(--text); }
+    .btn-audition-pill {
+      height: 31px;
+      padding: 0 13px;
+      border-radius: 999px;
+      font-size: 12px;
+    }
+    .btn-audition-pill.active {
+      background: var(--selected-soft);
+      border-color: var(--primary);
+      color: var(--accent-text);
+    }
+
+    /* ========================================================================
+       Native Modal <dialog>
+       ======================================================================== */
+    dialog:modal {
+      overscroll-behavior: contain; padding: 0;
+      border: 1px solid var(--border-win); border-radius: 10px;
+      background: var(--card-bg); color: var(--text);
+      box-shadow: 0 24px 64px rgba(0,0,0,0.52);
+      width: min(540px, calc(100vw - 32px)); max-height: calc(100vh - 48px);
+      overflow: hidden;
+    }
+    dialog[open] { display: flex; flex-direction: column; }
+    dialog::backdrop { background: rgba(8, 12, 20, 0.55); backdrop-filter: blur(3px); overflow: hidden; overscroll-behavior: contain; }
+    .dlg-head { padding: 13px 16px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; }
+    .dlg-head h1 { margin: 0; font-size: 15px; font-weight: 700; display: flex; align-items: center; gap: 7px; }
+    .dlg-body { padding: 14px 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 11px; }
+    .dlg-foot { padding: 11px 16px; border-top: 1px solid var(--border); background: var(--card-subtle); display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+    .dlg-close { width: 26px; height: 26px; border-radius: 5px; border: none; background: transparent; color: var(--text-2); cursor: pointer; font-size: 14px; }
+    .dlg-close:hover { background: var(--hover-bg); color: var(--text); }
+
+    .score-area {
+      width: 100%; min-height: 145px; resize: vertical; padding: 10px 12px;
+      border-radius: 7px; border: 1px solid var(--border-strong);
+      background: var(--input-bg); color: var(--text);
+      font-family: var(--font-mono); font-size: 13px; line-height: 1.6; user-select: text;
+    }
+    .score-area:focus { outline: none; border-color: var(--primary); }
+    .form-grid { display: grid; grid-template-columns: 150px 1fr; gap: 8px 12px; align-items: center; }
+    .section-lbl { font-size: 12px; font-weight: 700; color: var(--accent-text); padding-bottom: 4px; border-bottom: 1px solid var(--border); }
+    .err-box { padding: 8px 10px; border-radius: 6px; background: var(--err-bg); border: 1px solid rgba(220,38,38,0.35); color: var(--err-text); font-size: 12px; display: none; }
+    .err-box.visible { display: block; }
+    .ok-line { font-size: 12px; color: var(--ok-text); font-weight: 500; }
+    .err-line { font-size: 12px; color: var(--err-text); font-weight: 500; }
+
+    .diag-row { display: flex; justify-content: space-between; align-items: center; padding: 8px 11px; border-radius: 7px; background: var(--card-subtle); border: 1px solid var(--border); font-size: 12px; }
+    .diag-log { font-family: var(--font-mono); font-size: 11.5px; padding: 9px 10px; border-radius: 7px; background: var(--card-subtle); border: 1px solid var(--border); white-space: pre-wrap; max-height: 140px; overflow-y: auto; color: var(--text-2); line-height: 1.55; }
+
+    /* Settings Segmented Tabs */
+    .set-tabs {
+      display: flex;
+      gap: 4px;
+      padding: 4px;
+      margin: 12px 16px 0;
+      border-radius: 8px;
+      background: var(--card-subtle);
+      border: 1px solid var(--border);
+    }
+    .set-tab {
+      flex: 1 1 0;
+      height: 30px;
+      border: 1px solid transparent;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--text-2);
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      transition: background 0.12s, color 0.12s, box-shadow 0.12s;
+    }
+    .set-tab:hover { color: var(--text); }
+    .set-tab.active {
+      background: var(--card-bg);
+      color: var(--accent-text);
+      border-color: var(--border);
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+    }
+    .set-panel { display: none; flex-direction: column; gap: 11px; }
+    .set-panel.active { display: flex; }
+
+    /* More Resources Showcase Card */
+    .res-card {
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 16px;
+      border-radius: 10px;
+      text-decoration: none;
+      color: var(--text);
+      background:
+        radial-gradient(circle at 95% 10%, rgba(26, 115, 232, 0.12), transparent 55%),
+        var(--card-subtle);
+      border: 1px solid var(--border-strong);
+      transition: border-color 0.15s, transform 0.12s, box-shadow 0.15s;
+      cursor: pointer;
+    }
+    .res-card:hover {
+      border-color: var(--primary);
+      transform: translateY(-1px);
+      box-shadow: 0 8px 22px rgba(26, 115, 232, 0.14);
+    }
+    .res-icon {
+      width: 50px;
+      height: 50px;
+      border-radius: 12px;
+      flex: 0 0 50px;
+      background: #ffffff;
+      border: 1px solid var(--border);
+      display: grid;
+      place-items: center;
+      box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+      padding: 6px;
+    }
+    .res-icon.gh {
+      background: #161b22;
+      border-color: rgba(255, 255, 255, 0.12);
+      color: #ffffff;
+    }
+    .res-card.gh-card {
+      background:
+        radial-gradient(circle at 95% 10%, rgba(100, 116, 139, 0.14), transparent 55%),
+        var(--card-subtle);
+    }
+    .res-cta.gh-cta {
+      background: #24292f;
+      color: #ffffff;
+      box-shadow: 0 3px 10px rgba(0, 0, 0, 0.22);
+    }
+    .res-card.gh-card:hover .res-cta.gh-cta { background: #32383f; }
+    .res-info {
+      flex: 1 1 auto;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .res-title-row {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex-wrap: wrap;
+    }
+    .res-title {
+      font-size: 14.5px;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .res-tag {
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 1px 7px;
+      border-radius: 999px;
+      background: var(--selected-soft);
+      color: var(--accent-text);
+      border: 1px solid rgba(26, 115, 232, 0.24);
+    }
+    .res-desc {
+      font-size: 12px;
+      color: var(--text-2);
+      line-height: 1.5;
+    }
+    .res-url {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--accent-text);
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      margin-top: 2px;
+    }
+    .res-cta {
+      flex: 0 0 auto;
+      height: 32px;
+      padding: 0 13px;
+      border-radius: 999px;
+      background: var(--primary);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      box-shadow: 0 3px 10px rgba(26, 115, 232, 0.25);
+    }
+    .res-card:hover .res-cta { background: var(--primary-hover); }
+    .res-note {
+      padding: 9px 12px;
+      border-radius: 7px;
+      background: var(--card-subtle);
+      border: 1px dashed var(--border-strong);
+      font-size: 11.5px;
+      color: var(--text-3);
+      line-height: 1.55;
+    }
+
+    .toast-stack { position: fixed; left: 50%; top: 50px; transform: translateX(-50%); display: flex; flex-direction: column; gap: 6px; z-index: 100; pointer-events: none; }
+    .toast { padding: 7px 14px; border-radius: 8px; background: rgba(17, 23, 34, 0.94); border: 1px solid rgba(96, 165, 250, 0.4); color: #f8fafc; font-size: 12.5px; box-shadow: 0 8px 22px rgba(0,0,0,0.38); }
+    .toast.warn { border-color: rgba(245, 158, 11, 0.55); color: #fde68a; }
+    .toast.err { border-color: rgba(248, 113, 113, 0.55); color: #fecaca; }
+
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: rgba(100, 116, 139, 0.3); border-radius: 999px; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(100, 116, 139, 0.48); }
+  </style>
+</head>
+<body>
+  <div class="sandbox-shell">
+    <!-- Sandbox Test Strip -->
+    <div class="sandbox-bar" role="region" aria-label="原型体验控制条">
+      <span class="sb-badge">52KouQing · Win32 最终定稿原型</span>
+
+      <div class="sb-group">
+        <span class="sb-label">背景:</span>
+        <button type="button" class="sb-btn active" id="sbDesktop">桌面</button>
+        <button type="button" class="sb-btn" id="sbGame">模拟游戏画面</button>
+      </div>
+
+      <div class="sb-sep"></div>
+
+      <div class="sb-group">
+        <span class="sb-label">前台:</span>
+        <button type="button" class="sb-btn" id="sbFg">本工具 (点此切至游戏)</button>
+      </div>
+
+      <div class="sb-sep"></div>
+
+      <div class="sb-group" id="sbHotkeys">
+        <span class="sb-label">全局热键:</span>
+        <button type="button" class="sb-btn" data-hk="play_pause"><kbd id="sbHkPlay">F1</kbd> 播/停</button>
+        <button type="button" class="sb-btn" data-hk="resume"><kbd id="sbHkResume">F2</kbd> 续播</button>
+        <button type="button" class="sb-btn" data-hk="stop"><kbd id="sbHkStop">F10</kbd> 急停</button>
+      </div>
+    </div>
+
+    <!-- Desktop Stage -->
+    <div class="desktop-stage" id="desktopStage">
+      <div class="game-backdrop" aria-hidden="true">
+        <div class="game-grid"></div>
+        <div class="game-compass">NW · 315 · N · 015 · NE · 045 · E</div>
+      </div>
+
+      <!-- ====================================================================
+           MAIN WIN32 WINDOW (960 x 600 — Final Refined Layout)
+           ==================================================================== -->
+      <main class="win32-window" id="mainWindow" aria-label="52KouQing 主窗口">
+        <!-- 1. Titlebar (Right-aligned search + crisp gear SVG settings icon) -->
+        <header class="titlebar">
+          <div class="titlebar-left">
+            <span class="app-icon" aria-hidden="true">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
+                <rect x="2" y="7" width="20" height="10" rx="3"/>
+                <path d="M6 10v4M10 10v4M14 10v4M18 10v4"/>
+              </svg>
+            </span>
+            <span>52KouQing · 三角洲口琴播放器</span>
+          </div>
+
+          <div class="title-search">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+            <input type="search" id="searchInput" placeholder="搜索曲名…" aria-label="搜索曲名">
+          </div>
+
+          <div class="titlebar-right">
+            <button type="button" class="tb-quiet" id="btnTbTheme" title="切换浅色 / 深色主题">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+              <span id="themeText">深色</span>
+            </button>
+            <button type="button" class="tb-quiet" id="btnTbSettings" title="热键、环境诊断与更多资源">
+              <!-- Crisp 6-tooth mechanical gear icon (unmistakably Settings) -->
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="3"/>
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/>
+              </svg>
+              <span>设置</span>
+            </button>
+
+            <div class="cap-group">
+              <button type="button" class="cap-btn" id="btnMin" aria-label="最小化">
+                <svg width="10" height="10" viewBox="0 0 12 12"><path d="M2 6h8" stroke="currentColor" stroke-width="1.2"/></svg>
+              </button>
+              <button type="button" class="cap-btn" id="btnMax" aria-label="最大化">
+                <svg width="10" height="10" viewBox="0 0 12 12"><rect x="2" y="2" width="8" height="8" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
+              </button>
+              <button type="button" class="cap-btn close" id="btnClose" aria-label="关闭">
+                <svg width="10" height="10" viewBox="0 0 12 12"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" stroke-width="1.25"/></svg>
+              </button>
+            </div>
+          </div>
+        </header>
+
+        <!-- 2. Calm Disclaimer Strip -->
+        <div class="warn-strip" role="note">
+          <span>⚠ 自动按键和鼠标输入可能违反游戏规则并导致封禁。请自行承担风险，切勿在对局中使用。</span>
+          <span class="gate-pill" id="gateWarnPill">全局热键已暂停响应（可在设置中重新开启）</span>
+        </div>
+
+        <!-- 3. Split Body: LEFT Settings | RIGHT Spacious Music List -->
+        <div class="main-split">
+          <!-- LEFT: Compact 演奏设置 Sidebar -->
+          <aside class="left-settings" aria-label="演奏设置">
+            <h2 class="panel-title">演奏设置</h2>
+
+            <div class="set-group">
+              <div class="set-row">
+                <label for="selKeyMode">调性移调</label>
+                <select class="select" id="selKeyMode">
+                  <option value="0">原调（不移调）</option>
+                  <option value="2">升 2 半音（+2）</option>
+                  <option value="-2">降 2 半音（-2）</option>
+                  <option value="5">升 5 半音（+5）</option>
+                  <option value="-5">降 5 半音（-5）</option>
+                </select>
+              </div>
+
+              <div class="set-row">
+                <label for="inpSpeed">演奏速度</label>
+                <div class="speed-row">
+                  <input type="number" class="input" id="inpSpeed" min="0.50" max="2.00" step="0.05" value="0.75">
+                  <span style="font-size:11.5px; color:var(--text-3);">倍速</span>
+                </div>
+              </div>
+
+              <div class="check-row">
+                <label class="chip-chk" title="允许用鼠标中键发送升半音">
+                  <input type="checkbox" id="chkHalfStep" checked>
+                  允许半音
+                </label>
+                <label class="chip-chk" title="单曲循环开关">
+                  <input type="checkbox" id="chkLoop">
+                  单曲循环
+                </label>
+              </div>
+            </div>
+
+            <!-- Plain-Language Song Summary & Keymap -->
+            <div class="side-info-card">
+              <div class="side-summary" id="songSummary"></div>
+              <div class="side-keys">
+                按键 1–7/^1：<code>Z X C V B N M ,</code><br>
+                鼠标：左键降八度 · 中键升半音 · 右键升八度
+              </div>
+            </div>
+
+            <!-- Hotkey Quick Guide -->
+            <div class="hotkey-card">
+              <span class="hk-play">F1</span> 开始/暂停 · <span class="hk-resume">F2</span> 续播 · <span class="hk-stop">F10</span> 急停
+              <span class="sub" id="countdownHint">点击底栏开始按钮：倒计时 3 秒后自动演奏</span>
+            </div>
+
+            <div class="side-footnote">
+              仅通过标准 SendInput 发键，不上传内容，也不读写游戏内存。
+            </div>
+          </aside>
+
+          <!-- RIGHT: Wide NetEase / KuGou Style Song List -->
+          <section class="right-library" aria-label="我的曲库">
+            <div class="lib-header">
+              <div class="lib-title-wrap">
+                <h1>我的曲库</h1>
+                <span class="lib-badge" id="libCount">共 7 首</span>
+              </div>
+              <div class="lib-toolbar">
+                <button type="button" class="btn btn-primary" id="btnImport">＋ 导入曲谱</button>
+                <button type="button" class="btn" id="btnPasteClip">粘贴简谱</button>
+                <button type="button" class="btn" id="btnRefresh" title="刷新曲库">刷新</button>
+                <button type="button" class="btn" id="btnOpenFolder" title="打开本地曲库目录">目录</button>
+              </div>
+            </div>
+
+            <div class="table-head" aria-hidden="true">
+              <span>#</span>
+              <span>曲目名称</span>
+              <span>调式 / BPM</span>
+              <span>变调键提示</span>
+              <span style="text-align:right; padding-right:6px;">时长</span>
+              <span style="text-align:center;">试听</span>
+            </div>
+
+            <div class="song-table-body" id="songTableBody" role="listbox" aria-label="曲目列表"></div>
+          </section>
+        </div>
+
+        <!-- 4. Bottom Unified Player Bar (Cleanly Rebalanced) -->
+        <footer class="player-bar" aria-label="播放控制条">
+          <div class="pb-now">
+            <div class="pb-disc" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+                <path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>
+              </svg>
+            </div>
+            <div class="pb-meta">
+              <div class="pb-title" id="pbTitle">（三角洲口琴适配）小星星</div>
+              <div class="pb-status">
+                <span class="dot" id="statusDot"></span>
+                <span id="statusText">就绪 · 切入游戏即可演奏</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="pb-center">
+            <div class="pb-controls">
+              <button type="button" class="btn btn-round" id="btnPrev" title="上一首" aria-label="上一首">⏮</button>
+              <button type="button" class="btn btn-primary btn-play-pill" id="btnStart">
+                ▶ 开始演奏（3 秒后）
+              </button>
+              <button type="button" class="btn btn-stop-pill" id="btnStop" disabled>
+                ⏹ 停止（<span class="hk-stop">F10</span>）
+              </button>
+              <button type="button" class="btn btn-round" id="btnNext" title="下一首" aria-label="下一首">⏭</button>
+            </div>
+            <div class="pb-progress">
+              <span id="pbElapsed">00:00</span>
+              <div class="pb-track">
+                <div class="pb-fill" id="progressFill"></div>
+                <div class="bp-tick" id="bpTick"></div>
+              </div>
+              <span id="pbTotal">00:34</span>
+            </div>
+          </div>
+
+          <div class="pb-right">
+            <button type="button" class="speed-pill" id="btnSpeedQuick" title="点击快捷切换常用倍速（0.75× / 1.00× / 1.25× / 0.50×）">
+              0.75×
+            </button>
+            <button type="button" class="btn btn-audition-pill" id="btnAudition" title="本地口琴音色试听，不发键鼠">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+              <span id="auditionLabel">试听</span>
+            </button>
+          </div>
+        </footer>
+      </main>
+
+      <!-- Virtual SendInput Output Monitor -->
+      <div class="sendinput-monitor" aria-label="模拟 SendInput 输出监视器">
+        <span style="color:#64748b;">SendInput:</span>
+        <span class="vk-pill mod" data-vk="MOUSE_L">左键↓</span>
+        <span class="vk-pill mod" data-vk="MOUSE_M">中键#</span>
+        <span class="vk-pill mod" data-vk="MOUSE_R">右键↑</span>
+        <span style="width:1px;height:13px;background:rgba(255,255,255,0.14);margin:0 2px;"></span>
+        <span class="vk-pill" data-vk="Z">Z</span>
+        <span class="vk-pill" data-vk="X">X</span>
+        <span class="vk-pill" data-vk="C">C</span>
+        <span class="vk-pill" data-vk="V">V</span>
+        <span class="vk-pill" data-vk="B">B</span>
+        <span class="vk-pill" data-vk="N">N</span>
+        <span class="vk-pill" data-vk="M">M</span>
+        <span class="vk-pill" data-vk=",">,</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-stack" id="toastStack" aria-live="polite"></div>
+
+  <!-- ========================================================================
+       SECONDARY MODAL DIALOGS (Import, Settings, Diagnostics)
+       ======================================================================== -->
+  <dialog id="dlgImport" closedby="any" aria-labelledby="dlgImportTitle">
+    <div class="dlg-head">
+      <h1 id="dlgImportTitle">导入 / 粘贴简谱</h1>
+      <button type="button" class="dlg-close" id="btnCloseImport" aria-label="关闭">✕</button>
+    </div>
+    <div class="dlg-body">
+      <div style="font-size:12px; color:var(--text-2);">
+        支持直接粘贴简谱文本，或选择 <code>.mid</code> / <code>.txt</code> / <code>.json</code> 曲谱文件（存放于 <code>data\</code> 目录）。
+      </div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <label class="btn" style="cursor:pointer;">
+          📂 选择本地文件…
+          <input type="file" id="impFile" accept=".mid,.midi,.txt,.json" hidden>
+        </label>
+        <button type="button" class="btn" id="btnImpExample">填充示例《兰亭序片段》</button>
+      </div>
+      <textarea class="score-area" id="impText" placeholder="// 兰亭序 · 76 BPM&#10;3 5 6 ^1 6 5 3 | 2 3 5 6 5:2"></textarea>
+      <div class="err-box" id="impErr"></div>
+    </div>
+    <div class="dlg-foot">
+      <button type="button" class="btn" id="btnImpCancel">取消</button>
+      <button type="button" class="btn btn-primary" id="btnImpSubmit">校验并入库</button>
+    </div>
+  </dialog>
+
+  <dialog id="dlgSettings" closedby="any" aria-labelledby="dlgSettingsTitle">
+    <div class="dlg-head">
+      <h1 id="dlgSettingsTitle">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l-.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/></svg>
+        设置
+      </h1>
+      <button type="button" class="dlg-close" id="btnCloseSettings" aria-label="关闭">✕</button>
+    </div>
+
+    <!-- 3 Categorized Tabs inside Settings -->
+    <div class="set-tabs" role="tablist" aria-label="设置分类">
+      <button type="button" class="set-tab active" role="tab" aria-selected="true" data-tab="general">热键与常规</button>
+      <button type="button" class="set-tab" role="tab" aria-selected="false" data-tab="diag">环境诊断</button>
+      <button type="button" class="set-tab" role="tab" aria-selected="false" data-tab="resources">更多资源</button>
+    </div>
+
+    <div class="dlg-body">
+      <!-- Tab 1: General & Hotkeys -->
+      <div class="set-panel active" id="panelGeneral" role="tabpanel">
+        <div class="err-box" id="setErr"></div>
+        <div class="section-lbl">全局热键（不抢游戏焦点 · 自动冲突检测）</div>
+        <div class="form-grid" id="hkGrid"></div>
+
+        <div class="section-lbl">守卫与常规</div>
+        <div class="form-grid">
+          <label for="setCountdown">开始倒计时（秒）</label>
+          <input type="number" class="input" id="setCountdown" min="0" max="10" value="3" style="width:90px;">
+
+          <label for="setHotkeysEnabled">全局热键</label>
+          <label style="display:inline-flex; align-items:center; gap:6px; font-size:12px; color:var(--text-2); cursor:pointer;">
+            <input type="checkbox" id="setHotkeysEnabled" checked style="accent-color:var(--primary);">
+            启用全局快捷键（切入游戏时也可通过 F1/F2/F10 控制）
+          </label>
+
+          <label for="setDryRun">演练模式</label>
+          <label style="display:inline-flex; align-items:center; gap:6px; font-size:12px; color:var(--text-2); cursor:pointer;">
+            <input type="checkbox" id="setDryRun" style="accent-color:var(--primary);">
+            只走进度与试听，不发真实键鼠
+          </label>
+
+          <label for="setWinFilter">目标窗口关键字（可选）</label>
+          <input type="text" class="input" id="setWinFilter" placeholder="留空不限；如 DeltaForce">
+        </div>
+      </div>
+
+      <!-- Tab 2: Diagnostics (Moved inside Settings) -->
+      <div class="set-panel" id="panelDiag" role="tabpanel">
+        <div class="section-lbl">运行环境体检</div>
+        <div class="diag-row"><span>Win32 Direct2D / DirectWrite 渲染</span><span class="ok-line">✓ 正常</span></div>
+        <div class="diag-row"><span>音阶键扫描码（Z X C V B N M ,）</span><span class="ok-line">✓ 0x2C – 0x33 就绪</span></div>
+        <div class="diag-row"><span>UIPI 权限级别</span><span class="ok-line">✓ Medium（若游戏管理员运行请同步提权）</span></div>
+        <div class="diag-row"><span>目标前台状态</span><span id="diagFgState" style="color:var(--text-2);">沙盒模拟态</span></div>
+
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-top:2px;">
+          <strong style="font-size:12.5px;">SendInput → GetAsyncKeyState 环回自检</strong>
+          <button type="button" class="btn btn-primary" id="btnRunTest" style="height:28px;">▶ 运行自检</button>
+        </div>
+        <div class="diag-log" id="diagLog">点击「运行自检」验证键盘扫描码与鼠标左/中/右变调键链路。</div>
+      </div>
+
+      <!-- Tab 3: More Resources (Official MidiShow Emblem + GitHub Repo Card) -->
+      <div class="set-panel" id="panelResources" role="tabpanel">
+        <div class="section-lbl">曲谱资源与项目主页</div>
+
+        <a class="res-card" href="https://www.midishow.com/" target="_blank" rel="noopener noreferrer" id="linkMidiShow">
+          <div class="res-icon" aria-hidden="true">
+            <!-- Official MidiShow vector emblem from s.midishow.net/static/assets/svg/logo.svg -->
+            <svg viewBox="0 0 160 126" width="36" height="29" xmlns="http://www.w3.org/2000/svg">
+              <path fill="#33AAE5" d="M80,0C35.8,0,0,28.2,0,63s35.8,63,80,63s80-28.2,80-63S124.2,0,80,0z M132.8,97c-4,6.2-9.9,10.5-17.8,12.9c-6.7,2.1-14.2,2.6-22.4,1.7L111,82.9c0.8-1.2,1-2.5,0.7-4c-0.3-1.4-1-2.5-2.3-3.3l-0.4-0.3c-1.2-0.8-2.5-1-3.9-0.7c-1.4,0.3-2.5,1.1-3.3,2.3l-20.6,32.2c-8.3-2.3-16.3-5.9-23.9-10.9c-7.7-4.9-14.3-10.7-19.9-17.2l20.8-32.4c0.8-1.2,1-2.5,0.7-3.9c-0.3-1.4-1.1-2.5-2.3-3.3l-0.4-0.3c-1.2-0.8-2.5-1-3.9-0.7c-1.4,0.3-2.5,1.1-3.3,2.3L30.5,71.7c-4.3-7.1-6.9-14.1-7.8-21c-1.1-8.2,0.3-15.3,4.3-21.6c5-7.8,12.4-12.5,22.2-14.3c8.4-1.5,17.8-0.9,28.3,2c9.2,2.5,17.6,6.2,25,11c7.5,4.8,14.3,10.9,20.4,18.2c7,8.3,11.6,16.6,13.6,24.9C139,80.5,137.8,89.3,132.8,97z"/>
+            </svg>
+          </div>
+          <div class="res-info">
+            <div class="res-title-row">
+              <span class="res-title">MidiShow 曲谱站</span>
+              <span class="res-tag">海量 MIDI</span>
+            </div>
+            <div class="res-desc">
+              查找流行、游戏、动漫与纯音乐 MIDI 乐谱素材，导入即可演奏。
+            </div>
+            <div class="res-url">https://www.midishow.com/</div>
+          </div>
+          <span class="res-cta">
+            前往访问
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7"/><path d="M7 7h10v10"/></svg>
+          </span>
+        </a>
+
+        <a class="res-card gh-card" href="https://github.com/hengxin007/52KouQing" target="_blank" rel="noopener noreferrer" id="linkGitHub">
+          <div class="res-icon gh" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" xmlns="http://www.w3.org/2000/svg">
+              <path d="M12 0.3C5.37 0.3 0 5.67 0 12.3c0 5.3 3.44 9.8 8.21 11.39.6.11.82-.26.82-.58 0-.29-.01-1.04-.02-2.05-3.34.73-4.04-1.61-4.04-1.61-.55-1.39-1.33-1.76-1.33-1.76-1.09-.74.08-.73.08-.73 1.2.08 1.84 1.24 1.84 1.24 1.07 1.83 2.81 1.3 3.49 1 .11-.78.42-1.3.76-1.6-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.12-.3-.54-1.52.12-3.18 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6.01 0c2.29-1.55 3.3-1.23 3.3-1.23.66 1.66.24 2.88.12 3.18.77.84 1.24 1.91 1.24 3.22 0 4.61-2.81 5.63-5.48 5.92.43.37.81 1.1.81 2.22 0 1.61-.01 2.9-.01 3.3 0 .32.22.7.83.58C20.57 22.1 24 17.6 24 12.3 24 5.67 18.63.3 12 .3z"/>
+            </svg>
+          </div>
+          <div class="res-info">
+            <div class="res-title-row">
+              <span class="res-title">52KouQing 开源仓库</span>
+              <span class="res-tag">GitHub</span>
+            </div>
+            <div class="res-desc">
+              获取最新便携版发布包、源码、使用文档与问题反馈。
+            </div>
+            <div class="res-url">https://github.com/hengxin007/52KouQing</div>
+          </div>
+          <span class="res-cta gh-cta">
+            项目主页
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7"/><path d="M7 7h10v10"/></svg>
+          </span>
+        </a>
+
+        <div class="res-note">
+          提示：点击卡片将调用系统默认浏览器打开外部网页，52KouQing 自身保持纯本地离线运行。
+        </div>
+      </div>
+    </div>
+
+    <div class="dlg-foot" id="setFoot">
+      <button type="button" class="btn" id="btnResetHk" style="margin-right:auto;">恢复默认</button>
+      <button type="button" class="btn" id="btnCancelSet">取消</button>
+      <button type="button" class="btn btn-primary" id="btnSaveSet">保存</button>
+    </div>
+  </dialog>
+
+  <script>
+    const INITIAL_SONGS = [
+      {
+        id: 's1', title: '（三角洲口琴适配）小星星', tonic: 'C', octave: 5, bpm: 110,
+        score: `// 小星星 · 110 BPM
+1 1 5 5 | 6 6 5:2 | 4 4 3 3 | 2 2 1:2
+5 5 4 4 | 3 3 2:2 | 5 5 4 4 | 3 3 2:2
+1 1 5 5 | 6 6 5:2 | 4 4 3 3 | 2 2 1:2`
+      },
+      {
+        id: 's2', title: '（三角洲适配）欢乐颂 - 贝多芬', tonic: 'C', octave: 5, bpm: 116,
+        score: `// 欢乐颂 · 116 BPM
+3 3 4 5 | 5 4 3 2 | 1 1 2 3 | 3:1.5 2:0.5 2:2
+3 3 4 5 | 5 4 3 2 | 1 1 2 3 | 2:1.5 1:0.5 1:2
+2 2 3 1 | 2 3:0.5 4:0.5 3 1 | 2 3:0.5 4:0.5 3 2 | 1 2 _5:2`
+      },
+      {
+        id: 's3', title: '两只老虎（轻松入门）', tonic: 'C', octave: 5, bpm: 120,
+        score: `// 两只老虎 · 120 BPM
+1 2 3 1 | 1 2 3 1 | 3 4 5:2 | 3 4 5:2
+5:0.5 6:0.5 5:0.5 4:0.5 3 1 | 5:0.5 6:0.5 5:0.5 4:0.5 3 1
+2 _5 1:2 | 2 _5 1:2`
+      },
+      {
+        id: 's4', title: '音阶与变调自检（含低八度 / 半音 / 高八度）', tonic: 'C', octave: 5, bpm: 96,
+        score: `// 全音域自检：低八度(左键) -> 中音 -> 升半音(中键) -> 高八度(右键)
+_5 _6 _7 1 | 2 3 4 #4 | 5 6 7 ^1 | ^2 ^3 ^2 ^1:2`
+      },
+      {
+        id: 's5', title: '绿袖子（三角洲口琴独奏版）', tonic: 'C', octave: 5, bpm: 92,
+        score: `// Greensleeves · 92 BPM
+6 | ^1:2 ^2 | ^3:1.5 ^4:0.5 ^3 | ^2:2 7 | 5:1.5 6:0.5 7
+^1:2 6 | 6:1.5 #5:0.5 6 | 7:2 #5 | 3:2 6
+^1:2 ^2 | ^3:1.5 ^4:0.5 ^3 | ^2:2 7 | 5:1.5 6:0.5 7
+^1:1.5 7:0.5 6 | #5:1.5 #4:0.5 #5 | 6:3 0`
+      },
+      {
+        id: 's6', title: '起风了（高潮旋律片段）', tonic: 'C', octave: 5, bpm: 118,
+        score: `// 起风了 · 118 BPM
+2 3 5 6 ^1:2 | ^2 ^1 6 5 6:2 | 5 3 2 3 5:2 | 3 2 1 _6 1:2
+2 3 5 6 ^1:2 | ^2 ^3 ^2 ^1 6:2 | 5 6 ^1 ^2 ^1:3 | 0`
+      },
+      {
+        id: 's7', title: '菊次郎的夏天（轻松片段 · 三角洲口琴版）', tonic: 'C', octave: 5, bpm: 124,
+        score: `// Summer 片段 · 124 BPM
+3 5 6 5 | ^1 6 5 3 | 2 3 5 3 | 2:2 0
+3 5 6 5 | ^1 ^2 ^1 6 | 5 6 5 3 | 1:2 0`
+      }
+    ];
+
+    const HOTKEY_CHOICES = ['F1','F2','F3','F4','F5','F6','F7','F8','F9','F10','F11','F12','Esc'];
+    const HOTKEY_LABELS = {
+      play_pause: '开始 / 暂停',
+      resume: '断点继续',
+      stop: '紧急停止'
+    };
+    const DEFAULT_HOTKEYS = { play_pause: 'F1', resume: 'F2', stop: 'F10' };
+    const TONIC_SEMITONES = { C:0,'C#':1,D:2,Eb:3,E:4,F:5,'F#':6,G:7,Ab:8,A:9,Bb:10,B:11 };
+    const DEGREE_SEMITONES = { 1:0,2:2,3:4,4:5,5:7,6:9,7:11 };
+    const SCALE_KEYS = ['Z','X','C','V','B','N','M',','];
+
+    const SPEAKER_SVG = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>`;
+
+    const state = {
+      songs: structuredClone(INITIAL_SONGS),
+      selectedId: 's1',
+      search: '',
+      transpose: 0,
+      halfStep: true,
+      speed: 0.75, // Default 0.75x per user requirement!
+      loop: false,
+
+      playState: 'idle',
+      countdownLeft: 0,
+      plan: [],
+      totalDuration: 0,
+      elapsed: 0,
+      breakpoint: null,
+
+      hotkeysEnabled: true,
+      dryRun: false,
+      countdownSec: 3,
+      windowFilter: '',
+      hotkeys: { ...DEFAULT_HOTKEYS },
+
+      gameForeground: false,
+      auditioning: false
+    };
+
+    const $ = s => document.querySelector(s);
+
+    function extractHeader(text) {
+      let title = null, bpm = null;
+      for (const line of text.split(/\r?\n/)) {
+        const t = line.trim();
+        if (!t) continue;
+        if (!t.startsWith('//')) break;
+        const body = t.replace(/^\/\/\s*/, '').trim();
+        const bm = body.match(/(\d{2,3})\s*BPM/i);
+        if (bm) bpm = Number(bm[1]);
+        const parts = body.split(/[·\-—|]/).map(x => x.trim()).filter(Boolean);
+        if (parts.length && !title && !/^\d+\s*BPM$/i.test(parts[0])) title = parts[0];
+      }
+      return { title, bpm };
+    }
+
+    function parseDuration(str, lineNo) {
+      if (!str) return 1;
+      if (str.includes('/')) {
+        const [a, b] = str.split('/').map(Number);
+        if (!Number.isFinite(a) || !Number.isFinite(b) || a <= 0 || b <= 0) throw new Error(`第 ${lineNo} 行：非法分数时值 ":${str}"`);
+        return a / b;
+      }
+      const v = Number(str);
+      if (!Number.isFinite(v) || v <= 0 || v > 32) throw new Error(`第 ${lineNo} 行：非法时值 ":${str}"`);
+      return v;
+    }
+
+    function parseAndPlan(song, opts = {}) {
+      const transpose = opts.transpose ?? state.transpose;
+      const halfStep = opts.halfStep ?? state.halfStep;
+      const baseMidi = (song.octave + 1) * 12 + (TONIC_SEMITONES[song.tonic] ?? 0);
+      const events = [];
+      const lines = song.score.split(/\r?\n/);
+
+      for (let i = 0; i < lines.length; i++) {
+        const ln = i + 1;
+        const code = lines[i].replace(/\/\/.*$/, '').replace(/\|/g, ' ').trim();
+        if (!code) continue;
+        for (const tok of code.split(/\s+/)) {
+          const [p, d] = tok.split(':');
+          if (tok.split(':').length > 2) throw new Error(`第 ${ln} 行：记号 "${tok}" 多余冒号`);
+          const beats = parseDuration(d, ln);
+          if (p === '0') { events.push({ isRest: true, beats }); continue; }
+          if (/^[#b^_]*0/.test(p)) throw new Error(`第 ${ln} 行：休止符 0 不支持变调（"${tok}"）`);
+          const m = p.match(/^([\^_#b]*)([1-7])$/);
+          if (!m) throw new Error(`第 ${ln} 行：无法识别 "${tok}"`);
+          const mods = m[1], deg = Number(m[2]);
+          const ups = (mods.match(/\^/g) || []).length;
+          const downs = (mods.match(/_/g) || []).length;
+          if (ups && downs) throw new Error(`第 ${ln} 行：不能混用 ^ 与 _（"${tok}"）`);
+          if (ups > 1 || downs > 1) throw new Error(`第 ${ln} 行：八度偏移超过 ±1 档（"${tok}"）`);
+          let acc = 0;
+          for (const c of mods) { if (c === '#') acc++; if (c === 'b') acc--; }
+          if (Math.abs(acc) > 1) throw new Error(`第 ${ln} 行：不支持重升/重降（"${tok}"）`);
+
+          const relSemi = (ups - downs) * 12 + DEGREE_SEMITONES[deg] + acc + transpose;
+          const midi = baseMidi + relSemi;
+          if (midi < 0 || midi > 127) throw new Error(`第 ${ln} 行：音高越界（"${tok}"）`);
+
+          const mouse = [];
+          let s = relSemi;
+          if (s < 0) {
+            if (s < -12) throw new Error(`第 ${ln} 行："${tok}" 低于口琴音域`);
+            mouse.push('MOUSE_L'); s += 12;
+          } else if (s > 12) {
+            if (s > 24) throw new Error(`第 ${ln} 行："${tok}" 高于口琴音域`);
+            mouse.push('MOUSE_R'); s -= 12;
+          }
+          const dia = { 0:0,2:1,4:2,5:3,7:4,9:5,11:6,12:7 };
+          let key = null;
+          if (s in dia) {
+            key = SCALE_KEYS[dia[s]];
+          } else {
+            if (!halfStep) throw new Error(`第 ${ln} 行："${tok}" 需要升半音，请勾选「允许半音」`);
+            if ((s - 1) in dia) { mouse.push('MOUSE_M'); key = SCALE_KEYS[dia[s - 1]]; }
+            else throw new Error(`第 ${ln} 行："${tok}" 无法映射`);
+          }
+          events.push({ isRest: false, beats, token: tok, midi, key, mouse });
+        }
+      }
+      if (!events.some(e => !e.isRest)) throw new Error('简谱中没有可演奏的音符');
+
+      const spb = 60 / Math.max(30, Math.min(240, song.bpm || 100));
+      let t = 0, idx = 0, lowCnt = 0, highCnt = 0, sharpCnt = 0;
+      const plan = [];
+      for (const ev of events) {
+        const dur = ev.beats * spb;
+        if (!ev.isRest) {
+          if (ev.mouse.includes('MOUSE_L')) lowCnt++;
+          if (ev.mouse.includes('MOUSE_R')) highCnt++;
+          if (ev.mouse.includes('MOUSE_M')) sharpCnt++;
+          plan.push({
+            index: idx++, start: t, duration: dur,
+            hold: Math.min(0.82 * dur, Math.max(0.02, dur - 0.03)),
+            token: ev.token, midi: ev.midi, key: ev.key, mouse: ev.mouse
+          });
+        }
+        t += dur;
+      }
+      return { plan, totalDuration: t, lowCnt, highCnt, sharpCnt };
+    }
+
+    function fmtMMSS(sec) {
+      const s = Math.max(0, Math.round(sec));
+      return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+    }
+
+    // Web Audio Harmonica Synth
+    let audioCtx = null, auditionTimers = [];
+    function playTone(midi, durSec, vol = 0.14) {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      if (!audioCtx) audioCtx = new Ctx();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      const now = audioCtx.currentTime;
+      const freq = 440 * Math.pow(2, (midi - 69) / 12);
+      const dur = Math.max(0.06, durSec);
+      const gain = audioCtx.createGain();
+      const filt = audioCtx.createBiquadFilter();
+      filt.type = 'lowpass';
+      filt.frequency.setValueAtTime(Math.min(3400, freq * 5), now);
+      const o1 = audioCtx.createOscillator(), o2 = audioCtx.createOscillator(), g2 = audioCtx.createGain();
+      o1.type = 'sawtooth'; o2.type = 'triangle';
+      o1.frequency.setValueAtTime(freq, now);
+      o2.frequency.setValueAtTime(freq * 2, now);
+      g2.gain.value = 0.24;
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(vol, now + 0.025);
+      gain.gain.setValueAtTime(vol * 0.85, now + Math.max(0.03, dur - 0.04));
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + dur + 0.03);
+      o1.connect(filt); o2.connect(g2); g2.connect(filt);
+      filt.connect(gain); gain.connect(audioCtx.destination);
+      o1.start(now); o2.start(now);
+      o1.stop(now + dur + 0.05); o2.stop(now + dur + 0.05);
+    }
+
+    function stopAudition() {
+      auditionTimers.forEach(clearTimeout);
+      auditionTimers = [];
+      state.auditioning = false;
+      $('#auditionLabel').textContent = '试听';
+      $('#btnAudition').classList.remove('active');
+    }
+
+    function toggleAudition(targetSong) {
+      if (state.auditioning && !targetSong) { stopAudition(); toast('已停止试听'); return; }
+      const song = targetSong || getSelectedSong();
+      if (!song) return;
+      let res;
+      try { res = parseAndPlan(song); } catch (e) { toast(e.message, 'err'); return; }
+      stopAudition();
+      state.auditioning = true;
+      $('#auditionLabel').textContent = '停试听';
+      $('#btnAudition').classList.add('active');
+      for (const n of res.plan) {
+        auditionTimers.push(setTimeout(() => {
+          if (!state.auditioning) return;
+          playTone(n.midi, n.hold / state.speed, 0.13);
+        }, (n.start / state.speed) * 1000));
+      }
+      auditionTimers.push(setTimeout(() => stopAudition(), (res.totalDuration / state.speed) * 1000 + 80));
+    }
+
+    // Virtual SendInput Lights
+    let held = new Set();
+    function lightKeys(mouse, key) {
+      held.clear();
+      for (const m of mouse) held.add(m);
+      if (key) held.add(key);
+      document.querySelectorAll('.vk-pill').forEach(el => el.classList.toggle('lit', held.has(el.dataset.vk)));
+    }
+    function clearKeys() { lightKeys([], null); }
+
+    // Playback State Machine
+    let cdTimer = null, rafId = null, lastTs = 0, activeNote = null;
+    function getSelectedSong() { return state.songs.find(s => s.id === state.selectedId) || state.songs[0] || null; }
+    function getFilteredSongs() {
+      const q = state.search.trim().toLowerCase();
+      return q ? state.songs.filter(s => s.title.toLowerCase().includes(q)) : state.songs;
+    }
+    function clearTimers() {
+      if (cdTimer) { clearInterval(cdTimer); cdTimer = null; }
+      if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
+    }
+
+    function startPlay({ fromBp = false } = {}) {
+      stopAudition();
+      const song = getSelectedSong();
+      if (!song) return;
+      let res;
+      try { res = parseAndPlan(song); } catch (e) { toast(`无法演奏：${e.message}`, 'err'); return; }
+
+      let startAt = 0;
+      if (fromBp) {
+        if (!state.breakpoint || state.breakpoint.songId !== song.id) {
+          toast(`当前无断点，请按 ${state.hotkeys.play_pause} 从头开始`, 'warn');
+          return;
+        }
+        startAt = state.breakpoint.elapsed;
+      } else {
+        state.breakpoint = null;
+      }
+
+      clearTimers();
+      state.plan = res.plan;
+      state.totalDuration = res.totalDuration;
+      state.elapsed = startAt;
+      activeNote = null;
+
+      if (state.countdownSec > 0) {
+        state.playState = 'countdown';
+        state.countdownLeft = state.countdownSec;
+        renderAll();
+        cdTimer = setInterval(() => {
+          state.countdownLeft--;
+          if (state.countdownLeft <= 0) { clearInterval(cdTimer); cdTimer = null; beginPlay(); }
+          else renderPlayState();
+        }, 1000);
+      } else {
+        beginPlay();
+      }
+    }
+
+    function beginPlay() {
+      if (state.windowFilter.trim() && !state.dryRun && !state.gameForeground) {
+        toast(`目标窗口守卫：未切到匹配 "${state.windowFilter}" 的窗口，已取消`, 'warn');
+        state.playState = 'idle';
+        renderAll();
+        return;
+      }
+      state.playState = 'playing';
+      lastTs = performance.now();
+      renderAll();
+      rafId = requestAnimationFrame(tickPlay);
+    }
+
+    function tickPlay(now) {
+      if (state.playState !== 'playing') return;
+      state.elapsed += Math.min(0.1, (now - lastTs) / 1000) * state.speed;
+      lastTs = now;
+
+      let cur = null;
+      for (const n of state.plan) {
+        if (state.elapsed >= n.start && state.elapsed < n.start + n.hold) { cur = n; break; }
+      }
+      if (cur && cur !== activeNote) {
+        activeNote = cur;
+        lightKeys(cur.mouse, cur.key);
+        playTone(cur.midi, cur.hold / state.speed, 0.11);
+      } else if (!cur && activeNote) {
+        activeNote = null;
+        clearKeys();
+      }
+
+      if (state.elapsed >= state.totalDuration) {
+        clearTimers(); clearKeys(); activeNote = null;
+        state.elapsed = 0; state.breakpoint = null; state.playState = 'idle';
+        if (state.loop) { startPlay({ fromBp: false }); return; }
+        toast('演奏完成，按键已全部安全释放');
+        renderAll();
+        return;
+      }
+      renderProgress();
+      rafId = requestAnimationFrame(tickPlay);
+    }
+
+    function pausePlay() {
+      if (state.playState !== 'playing') return;
+      clearTimers(); clearKeys(); activeNote = null;
+      state.breakpoint = { songId: state.selectedId, elapsed: state.elapsed };
+      state.playState = 'paused';
+      toast(`已暂停并立刻松键 · 可按 ${state.hotkeys.resume} 在 ${fmtMMSS(state.elapsed / state.speed)} 处继续`);
+      renderAll();
+    }
+
+    function stopPlay(msg = '已停止并释放所有按键', keepBp = true) {
+      const wasActive = state.playState === 'playing' || state.playState === 'paused';
+      const wasCd = state.playState === 'countdown';
+      clearTimers(); clearKeys(); activeNote = null;
+      if (wasActive && keepBp && state.elapsed > 0.1 && state.elapsed < state.totalDuration - 0.1) {
+        state.breakpoint = { songId: state.selectedId, elapsed: state.elapsed };
+      }
+      state.playState = 'idle';
+      if (wasCd) toast('已取消倒计时，未发出任何键鼠输入');
+      else if (wasActive) toast(msg);
+      renderAll();
+    }
+
+    function triggerHotkey(action, fromBtn = false) {
+      if (!fromBtn && !state.hotkeysEnabled) {
+        toast('全局热键已暂停，请在设置中重新开启', 'warn');
+        return;
+      }
+      if (action === 'play_pause') {
+        if (state.playState === 'playing') pausePlay();
+        else if (state.playState === 'paused') startPlay({ fromBp: true });
+        else if (state.playState === 'countdown') stopPlay('已取消倒计时', false);
+        else startPlay({ fromBp: false });
+      } else if (action === 'resume') {
+        if (state.playState !== 'playing') startPlay({ fromBp: true });
+      } else if (action === 'stop') {
+        if (state.playState !== 'idle') stopPlay('紧急停止：已释放全部按键', true);
+      }
+    }
+
+    // --- Rendering ---
+    function renderAll() {
+      renderLibrary();
+      renderSummary();
+      renderPlayState();
+      renderHotkeys();
+      $('#btnSpeedQuick').textContent = `${state.speed.toFixed(2)}×`;
+      $('#inpSpeed').value = state.speed.toFixed(2);
+    }
+
+    function renderLibrary() {
+      const list = getFilteredSongs();
+      $('#libCount').textContent = `共 ${list.length} 首`;
+      const body = $('#songTableBody');
+      body.innerHTML = '';
+      if (!list.length) {
+        body.innerHTML = `<div style="padding:36px 12px; text-align:center; color:var(--text-3); font-size:12.5px;">没有匹配的曲目</div>`;
+        return;
+      }
+
+      list.forEach((s, idx) => {
+        let dur = '--:--', modHtml = '<span class="mod-tag">纯键盘</span>';
+        try {
+          const res = parseAndPlan(s);
+          dur = fmtMMSS(res.totalDuration / state.speed);
+          const tags = [];
+          if (res.lowCnt) tags.push('<span class="mod-tag" title="含低八度（鼠标左键）">左↓</span>');
+          if (res.sharpCnt) tags.push('<span class="mod-tag" title="含升半音（鼠标中键）">中#</span>');
+          if (res.highCnt) tags.push('<span class="mod-tag" title="含高八度（鼠标右键）">右↑</span>');
+          if (tags.length) modHtml = tags.join('');
+        } catch (_) {
+          modHtml = '<span class="mod-tag" style="color:var(--err-text);">需检查</span>';
+        }
+
+        const isSel = s.id === state.selectedId;
+        const isPlaying = isSel && state.playState === 'playing';
+        const row = document.createElement('div');
+        row.className = 'track-row' + (isSel ? ' selected' : '');
+        row.setAttribute('role', 'option');
+        row.setAttribute('aria-selected', isSel ? 'true' : 'false');
+        row.innerHTML = `
+          <span class="tr-num">${isPlaying ? '▶' : String(idx + 1).padStart(2, '0')}</span>
+          <div class="tr-title" title="${esc(s.title)}"><span>${esc(s.title)}</span></div>
+          <span class="tr-meta">${esc(s.tonic)}${s.octave} · ${s.bpm}</span>
+          <div class="tr-mods">${modHtml}</div>
+          <span class="tr-dur">${dur}</span>
+          <div class="tr-ops">
+            <button type="button" class="row-icon-btn" data-op="aud" title="试听此曲" aria-label="试听">${SPEAKER_SVG}</button>
+          </div>
+        `;
+        row.onclick = (e) => {
+          const op = e.target.closest('[data-op]');
+          if (op) {
+            e.stopPropagation();
+            if (state.selectedId !== s.id) selectSong(s.id);
+            toggleAudition(s);
+            return;
+          }
+          selectSong(s.id);
+        };
+        body.appendChild(row);
+      });
+    }
+
+    function selectSong(id) {
+      if (state.selectedId === id) return;
+      if (state.playState !== 'idle') stopPlay('切换曲目，已停止当前演奏', false);
+      stopAudition();
+      state.selectedId = id;
+      state.breakpoint = null;
+      state.elapsed = 0;
+      renderAll();
+    }
+
+    function renderSummary() {
+      const song = getSelectedSong();
+      if (!song) return;
+      $('#pbTitle').textContent = song.title;
+      const sumEl = $('#songSummary');
+      try {
+        const res = parseAndPlan(song);
+        const scaledDur = res.totalDuration / state.speed;
+        const trLabel = state.transpose === 0 ? '不移调' : (state.transpose > 0 ? `移调 +${state.transpose}` : `移调 ${state.transpose}`);
+        const hints = [];
+        if (res.lowCnt) hints.push(`${res.lowCnt} 个低音用鼠标左键`);
+        if (res.sharpCnt) hints.push(`${res.sharpCnt} 个半音用鼠标中键`);
+        if (res.highCnt) hints.push(`${res.highCnt} 个高音用鼠标右键`);
+        const modLine = hints.length ? `其中 ${hints.join('，')}。` : '全部音符在中音区，仅使用键盘音阶键。';
+        sumEl.innerHTML = `<strong>${res.plan.length} 个演奏音符</strong> · ${fmtMMSS(scaledDur)} · ${esc(song.tonic)}${song.octave} · ${song.bpm} BPM · ${trLabel}<br>${modLine}`;
+      } catch (e) {
+        sumEl.innerHTML = `<span class="err-line">✕ ${esc(e.message)}</span>`;
+      }
+    }
+
+    function renderPlayState() {
+      const song = getSelectedSong();
+      const hasBp = Boolean(state.breakpoint && song && state.breakpoint.songId === song.id);
+      const btnStart = $('#btnStart');
+      const btnStop = $('#btnStop');
+      const dot = $('#statusDot');
+
+      $('#gateWarnPill').classList.toggle('visible', !state.hotkeysEnabled);
+
+      let cls = '', txt = '就绪 · 切入游戏即可演奏';
+      if (state.playState === 'countdown') {
+        cls = 'countdown';
+        txt = `倒计时 ${state.countdownLeft} 秒… 请切到游戏`;
+        btnStart.textContent = `⏳ 倒计时 ${state.countdownLeft} 秒…`;
+      } else if (state.playState === 'playing') {
+        cls = 'playing';
+        txt = state.dryRun ? `演练中 · ${state.speed.toFixed(2)}×` : `自动演奏中 · ${state.speed.toFixed(2)}×`;
+        btnStart.textContent = `⏸ 暂停（${state.hotkeys.play_pause}）`;
+      } else if (state.playState === 'paused') {
+        cls = 'paused';
+        txt = `已暂停于 ${fmtMMSS(state.elapsed / state.speed)}`;
+        btnStart.textContent = `▶ 继续（${state.hotkeys.resume}）`;
+      } else if (hasBp) {
+        cls = 'paused';
+        txt = `已停止 · ${state.hotkeys.resume} 续播`;
+        btnStart.textContent = state.countdownSec > 0 ? `▶ 开始演奏（${state.countdownSec} 秒后）` : '▶ 立即开始演奏';
+      } else {
+        btnStart.textContent = state.countdownSec > 0 ? `▶ 开始演奏（${state.countdownSec} 秒后）` : '▶ 立即开始演奏';
+      }
+
+      dot.className = `dot ${cls}`;
+      $('#statusText').textContent = txt;
+      $('#countdownHint').textContent = state.countdownSec > 0
+        ? `点击底栏开始按钮：倒计时 ${state.countdownSec} 秒后自动演奏`
+        : '点击底栏开始按钮：立即开始自动演奏';
+
+      btnStop.disabled = state.playState === 'idle';
+      renderProgress();
+    }
+
+    function renderProgress() {
+      const song = getSelectedSong();
+      let total = state.totalDuration;
+      if (state.playState === 'idle' && song) {
+        try { total = parseAndPlan(song).totalDuration; } catch (_) { total = 0; }
+      }
+      const el = state.playState === 'idle' ? (state.breakpoint?.songId === song?.id ? state.breakpoint.elapsed : 0) : state.elapsed;
+      const pct = total > 0 ? Math.min(100, (el / total) * 100) : 0;
+      $('#progressFill').style.width = `${pct}%`;
+      $('#pbElapsed').textContent = fmtMMSS(el / state.speed);
+      $('#pbTotal').textContent = fmtMMSS(total / state.speed);
+
+      const tick = $('#bpTick');
+      if (state.breakpoint && song && state.breakpoint.songId === song.id && total > 0) {
+        tick.style.display = 'block';
+        tick.style.left = `${Math.min(100, (state.breakpoint.elapsed / total) * 100)}%`;
+      } else {
+        tick.style.display = 'none';
+      }
+    }
+
+    function renderHotkeys() {
+      document.querySelectorAll('.hk-play').forEach(e => e.textContent = state.hotkeys.play_pause);
+      document.querySelectorAll('.hk-resume').forEach(e => e.textContent = state.hotkeys.resume);
+      document.querySelectorAll('.hk-stop').forEach(e => e.textContent = state.hotkeys.stop);
+      $('#sbHkPlay').textContent = state.hotkeys.play_pause;
+      $('#sbHkResume').textContent = state.hotkeys.resume;
+      $('#sbHkStop').textContent = state.hotkeys.stop;
+    }
+
+    // --- Modals ---
+    function switchSettingsTab(tabName) {
+      document.querySelectorAll('.set-tab').forEach(btn => {
+        const on = btn.dataset.tab === tabName;
+        btn.classList.toggle('active', on);
+        btn.setAttribute('aria-selected', on ? 'true' : 'false');
+      });
+      $('#panelGeneral').classList.toggle('active', tabName === 'general');
+      $('#panelDiag').classList.toggle('active', tabName === 'diag');
+      $('#panelResources').classList.toggle('active', tabName === 'resources');
+      $('#btnResetHk').style.display = tabName === 'general' ? '' : 'none';
+      $('#btnSaveSet').style.display = tabName === 'general' ? '' : 'none';
+      $('#btnCancelSet').textContent = tabName === 'general' ? '取消' : '关闭';
+    }
+
+    function openSettingsModal(initialTab = 'general') {
+      $('#setErr').classList.remove('visible');
+      const grid = $('#hkGrid');
+      grid.innerHTML = '';
+      for (const [act, lbl] of Object.entries(HOTKEY_LABELS)) {
+        const l = document.createElement('label'); l.textContent = lbl; l.htmlFor = `hk_${act}`;
+        const s = document.createElement('select'); s.className = 'select'; s.id = `hk_${act}`;
+        for (const k of HOTKEY_CHOICES) {
+          const o = document.createElement('option'); o.value = k; o.textContent = k;
+          if (state.hotkeys[act] === k) o.selected = true;
+          s.appendChild(o);
+        }
+        grid.appendChild(l); grid.appendChild(s);
+      }
+      $('#setCountdown').value = String(state.countdownSec);
+      $('#setHotkeysEnabled').checked = state.hotkeysEnabled;
+      $('#setDryRun').checked = state.dryRun;
+      $('#setWinFilter').value = state.windowFilter;
+      switchSettingsTab(initialTab);
+      $('#dlgSettings').showModal();
+    }
+
+    function saveSettingsModal() {
+      const err = $('#setErr');
+      err.classList.remove('visible');
+      const next = {}; const used = new Map();
+      for (const act of Object.keys(HOTKEY_LABELS)) {
+        const k = $(`#hk_${act}`).value;
+        if (used.has(k)) {
+          err.textContent = `热键冲突：「${HOTKEY_LABELS[used.get(k)]}」与「${HOTKEY_LABELS[act]}」不能同为 ${k}`;
+          err.classList.add('visible');
+          return;
+        }
+        used.set(k, act); next[act] = k;
+      }
+      state.hotkeys = next;
+      state.countdownSec = Math.max(0, Math.min(10, Number($('#setCountdown').value) || 0));
+      state.hotkeysEnabled = $('#setHotkeysEnabled').checked;
+      state.dryRun = $('#setDryRun').checked;
+      state.windowFilter = $('#setWinFilter').value.trim();
+      $('#dlgSettings').close();
+      toast('设置已保存并立即生效');
+      renderAll();
+    }
+
+    function doImport(raw) {
+      const err = $('#impErr');
+      err.classList.remove('visible');
+      const text = raw.trim();
+      if (!text) { err.textContent = '请粘贴简谱或选择文件'; err.classList.add('visible'); return; }
+      try {
+        if (text.startsWith('{') || text.startsWith('[')) {
+          const obj = JSON.parse(text);
+          const list = obj?.payload?.songs || obj?.songs || (Array.isArray(obj) ? obj : [obj]);
+          const entries = Array.isArray(list) ? list : Object.entries(list).map(([k, v]) => ({ title: v.title || k, ...v }));
+          let cnt = 0;
+          for (const rec of entries) {
+            if (!rec?.score) continue;
+            const s = { id: 'imp_' + Date.now() + '_' + cnt, title: rec.title || `导入曲目 ${cnt + 1}`, tonic: rec.tonic || 'C', octave: rec.octave ?? 5, bpm: rec.bpm ?? 100, score: rec.score };
+            parseAndPlan(s);
+            state.songs.unshift(s);
+            state.selectedId = s.id;
+            cnt++;
+          }
+          if (!cnt) throw new Error('JSON 中未找到有效曲谱');
+          $('#dlgImport').close();
+          toast(`成功导入 ${cnt} 首曲目`);
+          renderAll();
+          return;
+        }
+        const hdr = extractHeader(text);
+        const s = { id: 'imp_' + Date.now(), title: hdr.title || `导入简谱 ${state.songs.length + 1}`, tonic: 'C', octave: 5, bpm: hdr.bpm || 100, score: text };
+        parseAndPlan(s);
+        state.songs.unshift(s);
+        state.selectedId = s.id;
+        $('#dlgImport').close();
+        toast(`已导入「${s.title}」`);
+        renderAll();
+      } catch (e) {
+        err.textContent = `解析失败：${e.message}`;
+        err.classList.add('visible');
+      }
+    }
+
+    if (!('closedBy' in HTMLDialogElement.prototype)) {
+      const out = (e, d) => { const r = d.getBoundingClientRect(); return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom; };
+      for (const d of document.querySelectorAll('dialog[closedby="any"]')) {
+        let p = false;
+        d.addEventListener('pointerdown', e => { p = out(e, d); });
+        d.addEventListener('pointerup', e => { if (p && out(e, d)) d.close(); });
+      }
+    }
+
+    function toast(msg, kind = '') {
+      const div = document.createElement('div');
+      div.className = `toast ${kind}`;
+      div.textContent = msg;
+      $('#toastStack').appendChild(div);
+      setTimeout(() => div.remove(), 2600);
+    }
+    function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c])); }
+
+    function updateThemeBtn() {
+      const m = document.querySelector('meta[name="color-scheme"]').content;
+      const dark = m === 'dark' || (m === 'light dark' && matchMedia('(prefers-color-scheme: dark)').matches);
+      $('#themeText').textContent = dark ? '浅色' : '深色';
+    }
+
+    function stepTrack(delta) {
+      const list = getFilteredSongs();
+      if (!list.length) return;
+      const i = list.findIndex(s => s.id === state.selectedId);
+      const next = list[(i + delta + list.length) % list.length];
+      selectSong(next.id);
+    }
+
+    // Events
+    $('#sbDesktop').onclick = () => { $('#desktopStage').classList.remove('scene-game'); $('#sbDesktop').classList.add('active'); $('#sbGame').classList.remove('active'); };
+    $('#sbGame').onclick = () => { $('#desktopStage').classList.add('scene-game'); $('#sbGame').classList.add('active'); $('#sbDesktop').classList.remove('active'); };
+    $('#sbFg').onclick = () => {
+      state.gameForeground = !state.gameForeground;
+      $('#sbFg').classList.toggle('game-fg', state.gameForeground);
+      $('#sbFg').textContent = state.gameForeground ? '《三角洲行动》(点此切回)' : '本工具 (点此切至游戏)';
+      $('#diagFgState').textContent = state.gameForeground ? '✓ 已锁定《三角洲行动》' : '沙盒模拟态';
+      if (!state.gameForeground && state.playState === 'playing' && !state.dryRun) {
+        stopPlay('前台守卫：游戏切出前台，已立即停止并松键（保留断点）', true);
+      }
+    };
+    $('#sbHotkeys').onclick = (e) => { const b = e.target.closest('[data-hk]'); if (b) triggerHotkey(b.dataset.hk, false); };
+
+    window.addEventListener('keydown', (e) => {
+      if (document.querySelector('dialog[open]')) return;
+      const k = e.key === 'Escape' ? 'Esc' : e.key;
+      for (const [act, bound] of Object.entries(state.hotkeys)) {
+        if (bound === k) { e.preventDefault(); triggerHotkey(act, false); return; }
+      }
+    });
+
+    $('#btnTbTheme').onclick = () => {
+      const cur = document.querySelector('meta[name="color-scheme"]').content;
+      const next = cur === 'dark' ? 'light' : 'dark';
+      document.querySelector('meta[name="color-scheme"]').content = next;
+      try { localStorage.setItem('52kq_scheme', next); } catch (_) {}
+      updateThemeBtn();
+    };
+    $('#btnTbSettings').onclick = () => openSettingsModal('general');
+    document.querySelector('.set-tabs').onclick = (e) => {
+      const b = e.target.closest('.set-tab');
+      if (b) switchSettingsTab(b.dataset.tab);
+    };
+    $('#btnMin').onclick = () => toast('模拟最小化到任务栏');
+    $('#btnMax').onclick = () => {
+      const w = $('#mainWindow');
+      const m = w.dataset.max === '1';
+      w.dataset.max = m ? '0' : '1';
+      w.style.width = m ? '' : 'calc(100vw - 24px)';
+      w.style.height = m ? '' : 'calc(100vh - 110px)';
+    };
+    $('#btnClose').onclick = () => {
+      if (state.playState !== 'idle') stopPlay('关窗前已安全释放全部按键', false);
+      toast('模拟安全退出：全部按键已松开');
+    };
+
+    $('#searchInput').oninput = (e) => { state.search = e.target.value; renderLibrary(); };
+    $('#btnImport').onclick = () => { $('#impErr').classList.remove('visible'); $('#impText').value = ''; $('#dlgImport').showModal(); };
+    $('#btnPasteClip').onclick = () => {
+      $('#impErr').classList.remove('visible');
+      $('#impText').value = `// 兰亭序（片段） · 78 BPM\n3 5 6 ^1 6 5 3 | 2 3 5 6 5:2 | 3 5 6 ^1 6 5 3 | 2 3 5 3 2:2`;
+      $('#dlgImport').showModal();
+      toast('已模拟读取剪贴板简谱，确认后点击「校验并入库」');
+    };
+    $('#btnRefresh').onclick = () => { renderAll(); toast('已刷新本地曲库'); };
+    $('#btnOpenFolder').onclick = () => toast('实际 Win32 版将调用 ShellExecute 打开 52KouQing\\data 目录');
+
+    $('#selKeyMode').onchange = (e) => { state.transpose = Number(e.target.value); state.breakpoint = null; renderLibrary(); renderSummary(); renderPlayState(); };
+    $('#chkHalfStep').onchange = (e) => { state.halfStep = e.target.checked; state.breakpoint = null; renderLibrary(); renderSummary(); renderPlayState(); };
+    $('#inpSpeed').oninput = (e) => {
+      const v = Number(e.target.value);
+      if (Number.isFinite(v) && v >= 0.5 && v <= 2.0) {
+        state.speed = v;
+        $('#btnSpeedQuick').textContent = `${state.speed.toFixed(2)}×`;
+        renderLibrary(); renderSummary(); renderProgress();
+      }
+    };
+    $('#btnSpeedQuick').onclick = () => {
+      const presets = [0.75, 1.0, 1.25, 0.5];
+      const idx = presets.findIndex(p => Math.abs(p - state.speed) < 0.01);
+      state.speed = presets[(idx + 1) % presets.length];
+      renderAll();
+      toast(`演奏速度已切换为 ${state.speed.toFixed(2)}×`);
+    };
+    $('#chkLoop').onchange = (e) => { state.loop = e.target.checked; };
+
+    $('#btnPrev').onclick = () => stepTrack(-1);
+    $('#btnNext').onclick = () => stepTrack(1);
+    $('#btnStart').onclick = () => triggerHotkey('play_pause', true);
+    $('#btnStop').onclick = () => triggerHotkey('stop', true);
+    $('#btnAudition').onclick = () => toggleAudition();
+
+    $('#btnCloseImport').onclick = () => $('#dlgImport').close();
+    $('#btnImpCancel').onclick = () => $('#dlgImport').close();
+    $('#btnImpSubmit').onclick = () => doImport($('#impText').value);
+    $('#btnImpExample').onclick = () => { $('#impText').value = `// 兰亭序（片段） · 78 BPM\n3 5 6 ^1 6 5 3 | 2 3 5 6 5:2`; };
+    $('#impFile').onchange = async (e) => { const f = e.target.files?.[0]; if (f) $('#impText').value = await f.text(); };
+
+    $('#btnCloseSettings').onclick = () => $('#dlgSettings').close();
+    $('#btnCancelSet').onclick = () => $('#dlgSettings').close();
+    $('#btnSaveSet').onclick = saveSettingsModal;
+    $('#btnResetHk').onclick = () => {
+      for (const [act, k] of Object.entries(DEFAULT_HOTKEYS)) { const el = $(`#hk_${act}`); if (el) el.value = k; }
+      $('#setErr').classList.remove('visible');
+    };
+
+    $('#btnRunTest').onclick = () => {
+      const log = $('#diagLog'), btn = $('#btnRunTest');
+      btn.disabled = true;
+      log.textContent = '启动环回自检…\n';
+      const steps = [
+        { t: 150, m: '鼠标通道校验：左键↓ / 中键# / 右键↑ 全部命中 ✓', vk: ['MOUSE_L','MOUSE_M','MOUSE_R'] },
+        { t: 450, m: '键盘链路校验：Z → (右键+中键+X) → , 时序与倒序松键吻合 ✓', vk: ['Z','X',','] },
+        { t: 800, m: '全部按键已释放，零残留 ✓\nPASS: SendInput → GetAsyncKeyState 环回通过', vk: [] }
+      ];
+      for (const s of steps) {
+        setTimeout(() => {
+          log.textContent += s.m + '\n';
+          lightKeys(s.vk.filter(v => v.startsWith('MOUSE')), s.vk.find(v => !v.startsWith('MOUSE')) || null);
+          if (s === steps[steps.length - 1]) btn.disabled = false;
+        }, s.t);
+      }
+    };
+
+    updateThemeBtn();
+    renderAll();
+  </script>
+</body>
+</html>
