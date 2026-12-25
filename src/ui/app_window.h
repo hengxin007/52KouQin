@@ -7,6 +7,7 @@
 #include <dwrite.h>
 #include <wrl/client.h>
 #include <string>
+#include <unordered_map>
 #include <vector>
 #include "../core/audition.h"
 #include "../core/hotkeys.h"
@@ -82,6 +83,9 @@ private:
     PlaySnapshot playSnap_;
 
     int hitTestHoverKey(float x, float y) const;
+    float hoverAmt(int key) const;
+    void startAnimTimer();
+    void stepAnimations();
 
     float dpiScale_ = 1.0f;
     float winW_ = 960.0f;
@@ -90,6 +94,15 @@ private:
     int lastHoverKey_ = -1;
     bool trackingMouse_ = false;
     float listScrollY_ = 0.0f;
+    float targetScrollY_ = 0.0f;
+
+    // Smooth CSS-like transition state (~150ms ease-out)
+    std::unordered_map<int, float> hoverAlpha_;
+    float displayProgress_ = 0.0f;
+    float targetProgress_ = 0.0f;
+    float toastAlpha_ = 0.0f;
+    bool animRunning_ = false;
+    ULONGLONG lastAnimTick_ = 0;
 
     std::string toastText_;
     bool toastWarn_ = false;

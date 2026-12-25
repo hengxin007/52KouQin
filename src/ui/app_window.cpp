@@ -13,7 +13,18 @@ namespace kq {
 namespace {
 constexpr wchar_t MAIN_WND_CLASS[] = L"52KouQing_MainWindowClass";
 constexpr UINT_PTR TIMER_TOAST = 1001;
+constexpr UINT_PTR TIMER_ANIM  = 1002;
 constexpr int ID_SEARCH_EDIT = 101;
+
+inline D2D1_COLOR_F lerpColor(D2D1_COLOR_F a, D2D1_COLOR_F b, float t) {
+    t = std::clamp(t, 0.0f, 1.0f);
+    return D2D1::ColorF(
+        a.r + (b.r - a.r) * t,
+        a.g + (b.g - a.g) * t,
+        a.b + (b.b - a.b) * t,
+        a.a + (b.a - a.a) * t
+    );
+}
 } // namespace
 
 AppWindow::~AppWindow() {
@@ -189,7 +200,82 @@ void AppWindow::showToast(const std::string& msg, bool warn, bool err) {
     toastUntil_ = GetTickCount64() + 2600;
     if (hwnd_) {
         SetTimer(hwnd_, TIMER_TOAST, 2700, nullptr);
+        startAnimTimer();
         InvalidateRect(hwnd_, nullptr, FALSE);
+    }
+}
+
+float AppWindow::hoverAmt(int key) const {
+    auto it = hoverAlpha_.find(key);
+    return (it != hoverAlpha_.end()) ? it->second : 0.0f;
+}
+
+void AppWindow::startAnimTimer() {
+    if (!hwnd_ || animRunning_) return;
+    animRunning_ = true;
+    lastAnimTick_ = GetTickCount64();
+    SetTimer(hwnd_, TIMER_ANIM, 16, nullptr);
+}
+
+void AppWindow::stepAnimations() {
+    ULONGLONG now = GetTickCount64();
+    float dt = std::clamp((float)(now - lastAnimTick_) / 1000.0f, 0.004f, 0.05f);
+    lastAnimTick_ = now;
+    // Matches prototype ~150-180ms smooth ease-out CSS transition
+    float kHover = 1.0f - std::exp(-dt / 0.055f);
+    float kGlide = 1.0f - std::exp(-dt / 0.065f);
+    bool anyActive = false;
+
+    // 1. Hover fade transitions
+    if (lastHoverKey_ > 0) {
+        hoverAlpha_[lastHoverKey_]; // ensure key exists
+    }
+    for (auto it = hoverAlpha_.begin(); it != hoverAlpha_.end(); ) {
+        float target = (it->first == lastHoverKey_) ? 1.0f : 0.0f;
+        float diff = target - it->second;
+        if (std::fabs(diff) < 0.008f) {
+            it->second = target;
+            if (target == 0.0f) { it = hoverAlpha_.erase(it); continue; }
+        } else {
+            it->second += diff * kHover;
+            anyActive = true;
+        }
+        ++it;
+    }
+
+    // 2. Smooth wheel scroll glide
+    float sDiff = targetScrollY_ - listScrollY_;
+    if (std::fabs(sDiff) < 0.35f) {
+        listScrollY_ = targetScrollY_;
+    } else {
+        listScrollY_ += sDiff * kGlide;
+        anyActive = true;
+    }
+
+    // 3. Smooth progress bar interpolation
+    float pDiff = targetProgress_ - displayProgress_;
+    if (std::fabs(pDiff) < 0.001f) {
+        displayProgress_ = targetProgress_;
+    } else {
+        displayProgress_ += pDiff * kGlide;
+        anyActive = true;
+    }
+
+    // 4. Smooth toast fade & slide
+    float toastTarget = (!toastText_.empty() && now < toastUntil_) ? 1.0f : 0.0f;
+    float tDiff = toastTarget - toastAlpha_;
+    if (std::fabs(tDiff) < 0.01f) {
+        toastAlpha_ = toastTarget;
+        if (toastTarget == 0.0f) toastText_.clear();
+    } else {
+        toastAlpha_ += tDiff * kHover;
+        anyActive = true;
+    }
+
+    InvalidateRect(hwnd_, nullptr, FALSE);
+    if (!anyActive) {
+        KillTimer(hwnd_, TIMER_ANIM);
+        animRunning_ = false;
     }
 }
 
@@ -306,29 +392,31 @@ void AppWindow::paint(HDC windowHdc) {
     cv.drawSearchIcon(rcSearchPill_.left + 15, (rcSearchPill_.top + rcSearchPill_.bottom) * 0.5f, th.text3);
 
     // Theme button
-    if (ptInRectF(rcBtnTheme_, mx_, my_)) cv.fillRound(rcBtnTheme_, 5, th.hoverBg);
-    cv.drawMoonOrSun(rcBtnTheme_.left + 14, (rcBtnTheme_.top + rcBtnTheme_.bottom) * 0.5f, th.dark, th.text2);
+    float hTheme = hoverAmt(5);
+    if (hTheme > 0.01f) cv.fillRound(rcBtnTheme_, 5, lerpColor(D2D1::ColorF(0,0,0,0), th.hoverBg, hTheme));
+    cv.drawMoonOrSun(rcBtnTheme_.left + 14, (rcBtnTheme_.top + rcBtnTheme_.bottom) * 0.5f, th.dark, lerpColor(th.text2, th.text, hTheme));
     cv.text(th.dark ? L"浅色" : L"深色",
             D2D1::RectF(rcBtnTheme_.left + 25, rcBtnTheme_.top, rcBtnTheme_.right - 4, rcBtnTheme_.bottom),
-            fonts_.ui12.Get(), th.text2);
+            fonts_.ui12.Get(), lerpColor(th.text2, th.text, hTheme));
 
     // Settings button with crisp 8-tooth gear SVG
-    if (ptInRectF(rcBtnSettings_, mx_, my_)) cv.fillRound(rcBtnSettings_, 5, th.hoverBg);
-    cv.drawGearIcon(rcBtnSettings_.left + 14, (rcBtnSettings_.top + rcBtnSettings_.bottom) * 0.5f, 6.2f, th.text2);
+    float hSet = hoverAmt(4);
+    if (hSet > 0.01f) cv.fillRound(rcBtnSettings_, 5, lerpColor(D2D1::ColorF(0,0,0,0), th.hoverBg, hSet));
+    cv.drawGearIcon(rcBtnSettings_.left + 14, (rcBtnSettings_.top + rcBtnSettings_.bottom) * 0.5f, 6.2f, lerpColor(th.text2, th.text, hSet));
     cv.text(L"设置",
             D2D1::RectF(rcBtnSettings_.left + 25, rcBtnSettings_.top, rcBtnSettings_.right - 4, rcBtnSettings_.bottom),
-            fonts_.ui12.Get(), th.text2);
+            fonts_.ui12.Get(), lerpColor(th.text2, th.text, hSet));
 
     // Native-style Caption Buttons (—, □, ×)
-    if (ptInRectF(rcCapMin_, mx_, my_)) cv.fillRect(rcCapMin_, th.hoverBg);
+    float hMin = hoverAmt(3), hMax = hoverAmt(2), hClose = hoverAmt(1);
+    if (hMin > 0.01f) cv.fillRect(rcCapMin_, lerpColor(D2D1::ColorF(0,0,0,0), th.hoverBg, hMin));
     cv.drawLine(rcCapMin_.left + 16, 20, rcCapMin_.left + 26, 20, th.text2, 1.2f);
 
-    if (ptInRectF(rcCapMax_, mx_, my_)) cv.fillRect(rcCapMax_, th.hoverBg);
+    if (hMax > 0.01f) cv.fillRect(rcCapMax_, lerpColor(D2D1::ColorF(0,0,0,0), th.hoverBg, hMax));
     cv.strokeRound(D2D1::RectF(rcCapMax_.left + 16.5f, 15.5f, rcCapMax_.left + 25.5f, 24.5f), 0.5f, th.text2, 1.2f);
 
-    bool hovClose = ptInRectF(rcCapClose_, mx_, my_);
-    if (hovClose) cv.fillRect(rcCapClose_, hexColor(0xE81123));
-    D2D1_COLOR_F closeCol = hovClose ? hexColor(0xFFFFFF) : th.text2;
+    if (hClose > 0.01f) cv.fillRect(rcCapClose_, lerpColor(D2D1::ColorF(0,0,0,0), hexColor(0xE81123), hClose));
+    D2D1_COLOR_F closeCol = lerpColor(th.text2, hexColor(0xFFFFFF), hClose);
     cv.drawLine(rcCapClose_.left + 16.5f, 15.5f, rcCapClose_.left + 25.5f, 24.5f, closeCol, 1.25f);
     cv.drawLine(rcCapClose_.left + 25.5f, 15.5f, rcCapClose_.left + 16.5f, 24.5f, closeCol, 1.25f);
 
@@ -355,9 +443,10 @@ void AppWindow::paint(HDC windowHdc) {
     cv.text(L"演奏设置", D2D1::RectF(lx, rcLeftPane_.top + 12, 240, rcLeftPane_.top + 36), fonts_.ui15Bold.Get(), th.text);
 
     // Row 1: Transpose dropdown
+    float hDrop = hoverAmt(6);
     cv.text(L"调性移调", D2D1::RectF(lx, rcDropTranspose_.top, lx + 68, rcDropTranspose_.bottom), fonts_.ui12.Get(), th.text2);
-    cv.fillRound(rcDropTranspose_, 6, ptInRectF(rcDropTranspose_, mx_, my_) ? th.hoverBg : th.inputBg);
-    cv.strokeRound(rcDropTranspose_, 6, th.borderStrong);
+    cv.fillRound(rcDropTranspose_, 6, lerpColor(th.inputBg, th.hoverBg, hDrop));
+    cv.strokeRound(rcDropTranspose_, 6, lerpColor(th.borderStrong, th.primary, hDrop));
     std::wstring trText = L"原调（不移调）";
     if (store_.settings.transpose > 0) trText = L"升 " + std::to_wstring(store_.settings.transpose) + L" 半音（+" + std::to_wstring(store_.settings.transpose) + L"）";
     else if (store_.settings.transpose < 0) trText = L"降 " + std::to_wstring(-store_.settings.transpose) + L" 半音（" + std::to_wstring(store_.settings.transpose) + L"）";
@@ -367,9 +456,10 @@ void AppWindow::paint(HDC windowHdc) {
             fonts_.ui12.Get(), th.text3, DWRITE_TEXT_ALIGNMENT_CENTER);
 
     // Row 2: Speed stepper (Default 0.75)
+    float hSm = hoverAmt(7), hSp = hoverAmt(8);
     cv.text(L"演奏速度", D2D1::RectF(lx, rcSpeedVal_.top, lx + 68, rcSpeedVal_.bottom), fonts_.ui12.Get(), th.text2);
-    cv.fillRound(rcSpeedMinus_, 6, ptInRectF(rcSpeedMinus_, mx_, my_) ? th.hoverBg : th.cardBg);
-    cv.strokeRound(rcSpeedMinus_, 6, th.borderStrong);
+    cv.fillRound(rcSpeedMinus_, 6, lerpColor(th.cardBg, th.hoverBg, hSm));
+    cv.strokeRound(rcSpeedMinus_, 6, lerpColor(th.borderStrong, th.primary, hSm));
     cv.text(L"−", rcSpeedMinus_, fonts_.ui13Bold.Get(), th.text, DWRITE_TEXT_ALIGNMENT_CENTER);
 
     cv.fillRound(rcSpeedVal_, 6, th.inputBg);
@@ -378,20 +468,21 @@ void AppWindow::paint(HDC windowHdc) {
     swprintf_s(spBuf, L"%.2f", store_.settings.speed);
     cv.text(spBuf, rcSpeedVal_, fonts_.mono12Bold.Get(), th.text, DWRITE_TEXT_ALIGNMENT_CENTER);
 
-    cv.fillRound(rcSpeedPlus_, 6, ptInRectF(rcSpeedPlus_, mx_, my_) ? th.hoverBg : th.cardBg);
-    cv.strokeRound(rcSpeedPlus_, 6, th.borderStrong);
+    cv.fillRound(rcSpeedPlus_, 6, lerpColor(th.cardBg, th.hoverBg, hSp));
+    cv.strokeRound(rcSpeedPlus_, 6, lerpColor(th.borderStrong, th.primary, hSp));
     cv.text(L"+", rcSpeedPlus_, fonts_.ui13Bold.Get(), th.text, DWRITE_TEXT_ALIGNMENT_CENTER);
     cv.text(L"倍速", D2D1::RectF(rcSpeedPlus_.right + 8, rcSpeedVal_.top, 276, rcSpeedVal_.bottom), fonts_.ui11.Get(), th.text3);
 
     // Row 3: Checkboxes
-    auto drawChipChk = [&](D2D1_RECT_F r, const wchar_t* label, bool checked) {
-        cv.fillRound(r, 6, ptInRectF(r, mx_, my_) ? th.hoverBg : th.cardBg);
-        cv.strokeRound(r, 6, th.border);
+    auto drawChipChk = [&](D2D1_RECT_F r, const wchar_t* label, bool checked, int key) {
+        float h = hoverAmt(key);
+        cv.fillRound(r, 6, lerpColor(th.cardBg, th.hoverBg, h));
+        cv.strokeRound(r, 6, lerpColor(th.border, th.primary, h * 0.7f));
         cv.drawCheckbox(D2D1::RectF(r.left + 8, r.top + 6, r.left + 23, r.top + 21), checked, th);
         cv.text(label, D2D1::RectF(r.left + 28, r.top, r.right - 4, r.bottom), fonts_.ui12.Get(), th.text2);
     };
-    drawChipChk(rcChkHalf_, L"允许半音", store_.settings.halfStep);
-    drawChipChk(rcChkLoop_, L"单曲循环", store_.settings.loop);
+    drawChipChk(rcChkHalf_, L"允许半音", store_.settings.halfStep, 9);
+    drawChipChk(rcChkLoop_, L"单曲循环", store_.settings.loop, 10);
 
     // Song Summary & Keymap Info Card
     const Song* curSong = selectedSong();
@@ -463,21 +554,21 @@ void AppWindow::paint(HDC windowHdc) {
             D2D1::RectF(rcRightPane_.left + 94, rcRightPane_.top + 14, rcRightPane_.left + 170, rcRightPane_.top + 40),
             fonts_.mono11.Get(), th.text3);
 
-    auto drawToolBtn = [&](D2D1_RECT_F r, const wchar_t* label, bool primary) {
-        bool hov = ptInRectF(r, mx_, my_);
+    auto drawToolBtn = [&](D2D1_RECT_F r, const wchar_t* label, bool primary, int key) {
+        float h = hoverAmt(key);
         if (primary) {
-            cv.fillRound(r, 6, hov ? th.primaryHover : th.primary);
+            cv.fillRound(r, 6, lerpColor(th.primary, th.primaryHover, h));
             cv.text(label, r, fonts_.ui12Bold.Get(), hexColor(0xFFFFFF), DWRITE_TEXT_ALIGNMENT_CENTER);
         } else {
-            cv.fillRound(r, 6, hov ? th.hoverBg : th.cardBg);
-            cv.strokeRound(r, 6, hov ? th.primary : th.borderStrong);
+            cv.fillRound(r, 6, lerpColor(th.cardBg, th.hoverBg, h));
+            cv.strokeRound(r, 6, lerpColor(th.borderStrong, th.primary, h));
             cv.text(label, r, fonts_.ui12.Get(), th.text, DWRITE_TEXT_ALIGNMENT_CENTER);
         }
     };
-    drawToolBtn(rcBtnImport_,  L"＋ 导入曲谱", true);
-    drawToolBtn(rcBtnPaste_,   L"粘贴简谱", false);
-    drawToolBtn(rcBtnRefresh_, L"刷新", false);
-    drawToolBtn(rcBtnFolder_,  L"目录", false);
+    drawToolBtn(rcBtnImport_,  L"＋ 导入曲谱", true, 11);
+    drawToolBtn(rcBtnPaste_,   L"粘贴简谱", false, 12);
+    drawToolBtn(rcBtnRefresh_, L"刷新", false, 13);
+    drawToolBtn(rcBtnFolder_,  L"目录", false, 14);
 
     // Table Header
     D2D1_RECT_F tblHead = D2D1::RectF(rcRightPane_.left, rcRightPane_.top + 51, winW_, rcRightPane_.top + 82);
@@ -507,6 +598,7 @@ void AppWindow::paint(HDC windowHdc) {
     float contentH = list.size() * rowH + 12.0f;
     float viewH = rcTableViewport_.bottom - rcTableViewport_.top;
     float maxScroll = std::max(0.0f, contentH - viewH);
+    targetScrollY_ = std::clamp(targetScrollY_, 0.0f, maxScroll);
     listScrollY_ = std::clamp(listScrollY_, 0.0f, maxScroll);
 
     rt_->PushAxisAlignedClip(rcTableViewport_, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
@@ -517,20 +609,21 @@ void AppWindow::paint(HDC windowHdc) {
 
         D2D1_RECT_F rr = D2D1::RectF(rcRightPane_.left + 8, ry, winW_ - 10, ry + rowH - 2);
         D2D1_RECT_F audR = D2D1::RectF(cAudL + 8, ry + 5, cAudR - 8, ry + 33);
+        int hitIdx = (int)rowHits_.size();
         rowHits_.push_back({ s->id, rr, audR });
 
         bool isSel = (s->id == selectedId_);
         bool isPlaying = isSel && (playSnap_.state == PlayState::Playing);
-        bool hovRow = ptInRectF(rr, mx_, my_);
-        bool hovAud = ptInRectF(audR, mx_, my_);
+        float hRow = std::max(hoverAmt(1000 + hitIdx), hoverAmt(2000 + hitIdx));
+        float hAud = hoverAmt(2000 + hitIdx);
 
         if (isSel) {
             cv.fillRound(rr, 7, th.selectedSoft);
             cv.fillRound(D2D1::RectF(rr.left, rr.top + 8, rr.left + 3, rr.bottom - 8), 1.5f, th.primary);
-        } else if (hovRow) {
-            cv.fillRound(rr, 7, th.hoverBg);
-        } else if (i % 2 == 1) {
-            cv.fillRound(rr, 7, th.rowZebra);
+        } else {
+            D2D1_COLOR_F baseBg = (i % 2 == 1) ? th.rowZebra : D2D1::ColorF(0, 0, 0, 0);
+            if (hRow > 0.01f) cv.fillRound(rr, 7, lerpColor(baseBg, th.hoverBg, hRow));
+            else if (i % 2 == 1) cv.fillRound(rr, 7, th.rowZebra);
         }
 
         wchar_t numBuf[16];
@@ -569,12 +662,12 @@ void AppWindow::paint(HDC windowHdc) {
             cv.text(L"--:--", D2D1::RectF(cDurL, rr.top, cAudL - 6, rr.bottom), fonts_.mono12.Get(), th.text3, DWRITE_TEXT_ALIGNMENT_TRAILING);
         }
 
-        // Single Audition Speaker Button
-        if (hovAud) {
-            cv.fillRound(audR, 6, th.cardBg);
-            cv.strokeRound(audR, 6, th.borderStrong);
+        // Single Audition Speaker Button (smooth hover fade)
+        if (hAud > 0.01f) {
+            cv.fillRound(audR, 6, lerpColor(D2D1::ColorF(0,0,0,0), th.cardBg, hAud));
+            cv.strokeRound(audR, 6, lerpColor(D2D1::ColorF(0,0,0,0), th.borderStrong, hAud));
         }
-        D2D1_COLOR_F spkCol = hovAud ? th.primary : (isSel || hovRow ? th.text2 : th.text3);
+        D2D1_COLOR_F spkCol = lerpColor(isSel ? th.text2 : lerpColor(th.text3, th.text2, hRow), th.primary, hAud);
         cv.drawSpeakerIcon((audR.left + audR.right) * 0.5f, (audR.top + audR.bottom) * 0.5f, spkCol);
     }
 
@@ -605,14 +698,14 @@ void AppWindow::paint(HDC windowHdc) {
             D2D1::RectF(79, rcPlayerBar_.top + 34, 258, rcPlayerBar_.top + 54), fonts_.ui11.Get(), th.text3);
 
     // Center: Prev / Play-Pause / Stop / Next
-    auto drawRoundCtrl = [&](D2D1_RECT_F r, const wchar_t* sym) {
-        bool hov = ptInRectF(r, mx_, my_);
-        cv.fillRound(r, 15, hov ? th.hoverBg : th.cardBg);
-        cv.strokeRound(r, 15, hov ? th.primary : th.borderStrong);
+    auto drawRoundCtrl = [&](D2D1_RECT_F r, const wchar_t* sym, int key) {
+        float h = hoverAmt(key);
+        cv.fillRound(r, 15, lerpColor(th.cardBg, th.hoverBg, h));
+        cv.strokeRound(r, 15, lerpColor(th.borderStrong, th.primary, h));
         cv.text(sym, r, fonts_.ui12.Get(), th.text, DWRITE_TEXT_ALIGNMENT_CENTER);
     };
-    drawRoundCtrl(rcBtnPrev_, L"⏮");
-    drawRoundCtrl(rcBtnNext_, L"⏭");
+    drawRoundCtrl(rcBtnPrev_, L"⏮", 15);
+    drawRoundCtrl(rcBtnNext_, L"⏭", 18);
 
     std::string playLbl;
     if (playSnap_.state == PlayState::Countdown) {
@@ -626,22 +719,26 @@ void AppWindow::paint(HDC windowHdc) {
     } else {
         playLbl = "▶ 立即开始演奏";
     }
-    cv.fillRound(rcBtnPlay_, 16, ptInRectF(rcBtnPlay_, mx_, my_) ? th.primaryHover : th.primary);
+    cv.fillRound(rcBtnPlay_, 16, lerpColor(th.primary, th.primaryHover, hoverAmt(16)));
     cv.text(utf8ToWide(playLbl), rcBtnPlay_, fonts_.ui12Bold.Get(), hexColor(0xFFFFFF), DWRITE_TEXT_ALIGNMENT_CENTER);
 
     bool stopEnabled = (playSnap_.state != PlayState::Idle);
-    bool hovStop = stopEnabled && ptInRectF(rcBtnStop_, mx_, my_);
-    cv.fillRound(rcBtnStop_, 16, hovStop ? th.hoverBg : th.cardBg);
-    cv.strokeRound(rcBtnStop_, 16, stopEnabled ? (hovStop ? th.primary : th.borderStrong) : th.border);
+    float hStop = stopEnabled ? hoverAmt(17) : 0.0f;
+    cv.fillRound(rcBtnStop_, 16, lerpColor(th.cardBg, th.hoverBg, hStop));
+    cv.strokeRound(rcBtnStop_, 16, stopEnabled ? lerpColor(th.borderStrong, th.primary, hStop) : th.border);
     std::string stopLbl = "⏹ 停止（" + store_.settings.hotkeys.stop + "）";
     cv.text(utf8ToWide(stopLbl), rcBtnStop_, fonts_.ui12.Get(), stopEnabled ? th.text : th.text3, DWRITE_TEXT_ALIGNMENT_CENTER);
 
-    // Center Progress Bar
+    // Center Progress Bar (smoothly glides via displayProgress_)
     double totalSec = (playSnap_.state == PlayState::Idle) ? (curPlan.ok ? curPlan.totalDurationSec : 0.0) : playSnap_.totalSec;
     double elapsedSec = (playSnap_.state == PlayState::Idle)
         ? ((playSnap_.hasBreakpoint && curSong && playSnap_.songId == curSong->id) ? playSnap_.breakpointSec : 0.0)
         : playSnap_.elapsedSec;
     float frac = (totalSec > 0.0) ? (float)std::clamp(elapsedSec / totalSec, 0.0, 1.0) : 0.0f;
+    if (std::fabs(frac - targetProgress_) > 0.0005f) {
+        targetProgress_ = frac;
+        startAnimTimer();
+    }
 
     cv.text(utf8ToWide(formatDurationMMSS(elapsedSec / store_.settings.speed)),
             D2D1::RectF(rcProgressTrack_.left - 44, rcPlayerBar_.top + 43, rcProgressTrack_.left - 6, rcPlayerBar_.top + 63),
@@ -651,9 +748,9 @@ void AppWindow::paint(HDC windowHdc) {
             fonts_.mono11.Get(), th.text3);
 
     cv.fillRound(rcProgressTrack_, 2.5f, th.trackBg);
-    if (frac > 0.002f) {
+    if (displayProgress_ > 0.002f) {
         D2D1_RECT_F fillR = rcProgressTrack_;
-        fillR.right = fillR.left + (rcProgressTrack_.right - rcProgressTrack_.left) * frac;
+        fillR.right = fillR.left + (rcProgressTrack_.right - rcProgressTrack_.left) * displayProgress_;
         cv.fillRoundGrad(fillR, 2.5f, th.primary, th.primary2);
     }
     if (playSnap_.hasBreakpoint && curSong && playSnap_.songId == curSong->id && totalSec > 0.0) {
@@ -662,31 +759,32 @@ void AppWindow::paint(HDC windowHdc) {
     }
 
     // Right: Speed Quick Pill + Audition Pill
-    bool hovSpd = ptInRectF(rcBtnSpeedQuick_, mx_, my_);
-    cv.fillRound(rcBtnSpeedQuick_, 15.5f, hovSpd ? th.hoverBg : th.cardSubtle);
-    cv.strokeRound(rcBtnSpeedQuick_, 15.5f, hovSpd ? th.primary : th.borderStrong);
+    float hSpd = hoverAmt(19);
+    cv.fillRound(rcBtnSpeedQuick_, 15.5f, lerpColor(th.cardSubtle, th.hoverBg, hSpd));
+    cv.strokeRound(rcBtnSpeedQuick_, 15.5f, lerpColor(th.borderStrong, th.primary, hSpd));
     wchar_t spPill[16];
     swprintf_s(spPill, L"%.2f×", store_.settings.speed);
-    cv.text(spPill, rcBtnSpeedQuick_, fonts_.mono12Bold.Get(), th.text2, DWRITE_TEXT_ALIGNMENT_CENTER);
+    cv.text(spPill, rcBtnSpeedQuick_, fonts_.mono12Bold.Get(), lerpColor(th.text2, th.text, hSpd), DWRITE_TEXT_ALIGNMENT_CENTER);
 
     bool audOn = audition_.isPlaying();
-    bool hovAudBtn = ptInRectF(rcBtnAudition_, mx_, my_);
-    cv.fillRound(rcBtnAudition_, 15.5f, audOn ? th.selectedSoft : (hovAudBtn ? th.hoverBg : th.cardBg));
-    cv.strokeRound(rcBtnAudition_, 15.5f, (audOn || hovAudBtn) ? th.primary : th.borderStrong);
-    cv.drawSpeakerIcon(rcBtnAudition_.left + 18, (rcBtnAudition_.top + rcBtnAudition_.bottom) * 0.5f, audOn ? th.accentText : th.text2);
+    float hAudBtn = hoverAmt(20);
+    cv.fillRound(rcBtnAudition_, 15.5f, audOn ? th.selectedSoft : lerpColor(th.cardBg, th.hoverBg, hAudBtn));
+    cv.strokeRound(rcBtnAudition_, 15.5f, audOn ? th.primary : lerpColor(th.borderStrong, th.primary, hAudBtn));
+    cv.drawSpeakerIcon(rcBtnAudition_.left + 18, (rcBtnAudition_.top + rcBtnAudition_.bottom) * 0.5f, audOn ? th.accentText : lerpColor(th.text2, th.primary, hAudBtn));
     cv.text(audOn ? L"停试听" : L"试听",
             D2D1::RectF(rcBtnAudition_.left + 26, rcBtnAudition_.top, rcBtnAudition_.right - 6, rcBtnAudition_.bottom),
             fonts_.ui12.Get(), audOn ? th.accentText : th.text, DWRITE_TEXT_ALIGNMENT_CENTER);
 
     // ========================================================================
-    // 6. Floating Toast Pill (Auto-dismissing)
+    // 6. Floating Toast Pill (Smooth fade & slide transition)
     // ========================================================================
-    if (!toastText_.empty() && GetTickCount64() < toastUntil_) {
+    if (!toastText_.empty() && toastAlpha_ > 0.01f) {
         float tw = std::min(winW_ - 80.0f, std::max(220.0f, (float)toastText_.size() * 6.5f + 44.0f));
-        D2D1_RECT_F tr = D2D1::RectF((winW_ - tw) * 0.5f, 48, (winW_ + tw) * 0.5f, 78);
-        cv.fillRound(tr, 8, hexColor(0x111722, 0.94f));
-        D2D1_COLOR_F tb = toastErr_ ? hexColor(0xF87171, 0.7f) : (toastWarn_ ? hexColor(0xF59E0B, 0.7f) : hexColor(0x60A5FA, 0.55f));
-        D2D1_COLOR_F tc = toastErr_ ? hexColor(0xFECACA) : (toastWarn_ ? hexColor(0xFDE68A) : hexColor(0xF8FAFC));
+        float slideY = (1.0f - toastAlpha_) * -6.0f;
+        D2D1_RECT_F tr = D2D1::RectF((winW_ - tw) * 0.5f, 48 + slideY, (winW_ + tw) * 0.5f, 78 + slideY);
+        cv.fillRound(tr, 8, hexColor(0x111722, 0.94f * toastAlpha_));
+        D2D1_COLOR_F tb = toastErr_ ? hexColor(0xF87171, 0.7f * toastAlpha_) : (toastWarn_ ? hexColor(0xF59E0B, 0.7f * toastAlpha_) : hexColor(0x60A5FA, 0.55f * toastAlpha_));
+        D2D1_COLOR_F tc = toastErr_ ? hexColor(0xFECACA, toastAlpha_) : (toastWarn_ ? hexColor(0xFDE68A, toastAlpha_) : hexColor(0xF8FAFC, toastAlpha_));
         cv.strokeRound(tr, 8, tb);
         cv.text(utf8ToWide(toastText_), D2D1::RectF(tr.left + 12, tr.top, tr.right - 12, tr.bottom),
                 fonts_.ui12.Get(), tc, DWRITE_TEXT_ALIGNMENT_CENTER);
@@ -967,7 +1065,8 @@ int AppWindow::hitTestHoverKey(float x, float y) const {
 }
 
 void AppWindow::onMouseWheel(int delta) {
-    listScrollY_ -= (delta / 120.0f) * 44.0f;
+    targetScrollY_ -= (delta / 120.0f) * 52.0f;
+    startAnimTimer();
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
@@ -1064,6 +1163,7 @@ LRESULT AppWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
                 if (len > 0) GetWindowTextW(hSearchEdit_, w.data(), len + 1);
                 searchQuery_ = wideToUtf8(w);
                 listScrollY_ = 0.0f;
+                targetScrollY_ = 0.0f;
                 InvalidateRect(hwnd_, nullptr, FALSE);
                 return 0;
             }
@@ -1098,7 +1198,7 @@ LRESULT AppWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
             int hk = hitTestHoverKey(mx_, my_);
             if (hk != lastHoverKey_) {
                 lastHoverKey_ = hk;
-                InvalidateRect(hwnd_, nullptr, FALSE);
+                startAnimTimer();
             }
             return 0;
         }
@@ -1109,7 +1209,7 @@ LRESULT AppWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
             my_ = -1.0f;
             if (lastHoverKey_ != 0) {
                 lastHoverKey_ = 0;
-                InvalidateRect(hwnd_, nullptr, FALSE);
+                startAnimTimer();
             }
             return 0;
 
@@ -1135,8 +1235,9 @@ LRESULT AppWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
         case WM_TIMER:
             if (wp == TIMER_TOAST) {
                 KillTimer(hwnd_, TIMER_TOAST);
-                toastText_.clear();
-                InvalidateRect(hwnd_, nullptr, FALSE);
+                startAnimTimer();
+            } else if (wp == TIMER_ANIM) {
+                stepAnimations();
             }
             return 0;
 
