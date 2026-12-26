@@ -29,27 +29,27 @@ jobs:
         run: |
           go test -count=1 -v ./...
 
-      - name: Build portable 52KouQing.exe
+      - name: Build portable 52KouQin.exe
         shell: pwsh
         env:
           CGO_ENABLED: "0"
         run: |
-          New-Item -ItemType Directory -Force -Path "dist\52KouQing\data\songs" | Out-Null
-          Copy-Item "LICENSE" "dist\52KouQing\LICENSE" -Force
+          New-Item -ItemType Directory -Force -Path "dist\52KouQin\data\songs" | Out-Null
+          Copy-Item "LICENSE" "dist\52KouQin\LICENSE" -Force
           @"
-          # 52KouQing 曲谱目录
+          # 52KouQin 曲谱目录
 
           将 .mid / .midi / .txt / .json 曲谱文件直接放入本目录，或在软件内拖放导入、点击「刷新」即可自动入库。
-          "@ | Set-Content -Path "dist\52KouQing\data\songs\README.md" -Encoding UTF8
+          "@ | Set-Content -Path "dist\52KouQin\data\songs\README.md" -Encoding UTF8
 
           go build -trimpath -tags mygo_noinspector `
             -ldflags "-s -w -H=windowsgui -X github.com/egoist/mygo.production=1" `
-            -o "dist\52KouQing\52KouQing.exe" .
+            -o "dist\52KouQin\52KouQin.exe" .
 
       - name: Verify embedded manifest (requireAdministrator & PerMonitorV2)
         shell: pwsh
         run: |
-          $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path "dist\52KouQing\52KouQing.exe"))
+          $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path "dist\52KouQin\52KouQin.exe"))
           $text = [System.Text.Encoding]::UTF8.GetString($bytes)
           if (-not $text.Contains("requireAdministrator")) { throw "Missing requireAdministrator manifest" }
           if (-not $text.Contains("PerMonitorV2")) { throw "Missing PerMonitorV2 DPI manifest" }
@@ -59,8 +59,8 @@ jobs:
         shell: pwsh
         run: |
           $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "dev-$($env:GITHUB_SHA.Substring(0,7))" }
-          $zipName = "52KouQing-$tag-windows-x64-portable.zip"
-          Compress-Archive -Path "dist\52KouQing" -DestinationPath "dist\$zipName" -Force
+          $zipName = "52KouQin-$tag-windows-x64-portable.zip"
+          Compress-Archive -Path "dist\52KouQin" -DestinationPath "dist\$zipName" -Force
           $hash = (Get-FileHash "dist\$zipName" -Algorithm SHA256).Hash
           "$hash  $zipName" | Set-Content -Path "dist\SHA256SUMS.txt" -Encoding ASCII
           Write-Host "Packaged dist\$zipName ($hash)"
@@ -69,7 +69,7 @@ jobs:
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: 52KouQing-windows-x64-portable
+          name: 52KouQin-windows-x64-portable
           path: |
             ${{ env.ZIP_PATH }}
             dist/SHA256SUMS.txt

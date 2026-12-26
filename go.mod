@@ -1,4 +1,4 @@
-module github.com/hengxin007/52KouQing
+module github.com/hengxin007/52KouQin
 
 go 1.27.3
 

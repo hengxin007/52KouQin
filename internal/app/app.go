@@ -11,12 +11,12 @@ import (
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/hengxin007/52KouQing/internal/core"
+	"github.com/hengxin007/52KouQin/internal/core"
 )
 
 const (
 	urlMidiShow = "https://www.midishow.com/"
-	urlGitHub   = "https://github.com/hengxin007/52KouQing"
+	urlGitHub   = "https://github.com/hengxin007/52KouQin"
 )
 
 type NavTab int
@@ -824,7 +824,7 @@ func (a *App) buildTitleBar() {
 			s.Gap(9),
 		).Children(func() {
 			ui.Icon(svgHarmonicaMark).Style(s.Width(19), s.Height(19), s.TextColor(colTextBase), s.NoShrink(true))
-			ui.Text("52KouQing").Style(
+			ui.Text("52KouQin").Style(
 				s.FontSize(a.fsBody),
 				s.FontWeight(s.Semibold),
 				s.LetterSpacing(-0.2),
@@ -1845,7 +1845,7 @@ func (a *App) buildResourcesView() {
 
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(4)).Children(func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-					ui.Text("52KouQing 开源仓库").Style(s.FontSize(a.fsBody), s.FontWeight(s.Semibold), s.TextColor(colTextBase))
+					ui.Text("52KouQin 开源仓库").Style(s.FontSize(a.fsBody), s.FontWeight(s.Semibold), s.TextColor(colTextBase))
 					ui.Text("GitHub").Style(s.FontSize(a.fsCaption), s.FontWeight(s.Medium), s.Padding(2, 8), s.Radius(999), s.Background(colSubtle), s.TextColor(colTextSec))
 				})
 				ui.Text("查看最新便携绿色版发布、完整简谱语法手册，或提交 Issue 反馈问题与建议。").Style(s.FontSize(a.fsCaption), s.TextColor(colTextSec))

@@ -1,12 +1,12 @@
 <div align="center">
 
-<img src="assets/52KouQing.ico" width="76" height="76" alt="52KouQing Logo" />
+<img src="assets/52KouQin.ico" width="76" height="76" alt="52KouQin Logo" />
 
-# 52KouQing · 三角洲口琴播放器
+# 52KouQin · 三角洲口琴播放器
 
 **极简原生 GPU 渲染的《三角洲行动》自动口琴演奏器（Kano 极简桌面美学 · 零 WebView2 · 纯便携绿色版）**
 
-[![Platform](https://img.shields.io/badge/Platform-Windows%20x64-242426?style=flat-square&logo=windows)](https://github.com/hengxin007/52KouQing)
+[![Platform](https://img.shields.io/badge/Platform-Windows%20x64-242426?style=flat-square&logo=windows)](https://github.com/hengxin007/52KouQin)
 [![Go](https://img.shields.io/badge/Go-1.27%2B%20(CGO%3D0)-00ADD8?style=flat-square&logo=go)](https://go.dev/)
 [![UI](https://img.shields.io/badge/UI-MyGo%20Native%20D3D11-5865f2?style=flat-square)](https://github.com/egoist/mygo)
 [![License](https://img.shields.io/badge/License-MIT-18794e?style=flat-square)](LICENSE)
@@ -21,28 +21,28 @@
 
 ### 极简中性 Zinc 浅色默认界面
 <p align="center">
-  <img src="docs/screenshot-light.png" alt="52KouQing Light Mode" width="840" />
+  <img src="docs/screenshot-light.png" alt="52KouQin Light Mode" width="840" />
 </p>
 
 ### 深色模式 · `Ctrl+K` 快捷命令面板 · 资源与偏好设置
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/screenshot-dark.png" alt="52KouQing Dark Mode" /><br/>
+      <img src="docs/screenshot-dark.png" alt="52KouQin Dark Mode" /><br/>
       <sub>深色护眼模式（Layered Zinc Dark）</sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/screenshot-palette.png" alt="52KouQing Command Palette" /><br/>
+      <img src="docs/screenshot-palette.png" alt="52KouQin Command Palette" /><br/>
       <sub><code>Ctrl+K</code> 全局曲目检索与快捷命令面板</sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/screenshot-resources.png" alt="52KouQing Resources" /><br/>
+      <img src="docs/screenshot-resources.png" alt="52KouQin Resources" /><br/>
       <sub>曲谱资源 · 集成官方 MidiShow 入口与键位速查</sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/screenshot-settings.png" alt="52KouQing Settings" /><br/>
+      <img src="docs/screenshot-settings.png" alt="52KouQin Settings" /><br/>
       <sub>偏好设置 · 五组极简强调色、全局热键与守卫</sub>
     </td>
   </tr>
@@ -57,17 +57,17 @@
 - **智能 MIDI 导入与多轨选轨**：支持 `.mid / .midi / .txt / .json`（支持直接拖拽文件到窗口导入），自动寻优最顺手调性与主旋律音轨，多轨 MIDI 可手动挑轨，同时支持一键「推荐移调」。
 - **大钢琴试听与副歌断点续播**：内置 Windows 原生大钢琴试听（双击曲目行即可试听），点击底部进度条可预设断点，切回游戏按 `F2` 直接从指定段落开吹。
 - **多重演奏守卫与便捷管理**：支持 `0.50× – 2.00×` 变速（默认 `0.75×`）、3 秒倒计时、切窗自动停键、非独占全局热键（`F1 / F2 / F10`）、右键曲目管理与环境自检，无浮窗绘制。
-- **纯便携绿色版**：单文件 `52KouQing.exe` + 同级 `data\` 目录保存所有配置与曲库，解压即用，不写注册表。
+- **纯便携绿色版**：单文件 `52KouQin.exe` + 同级 `data\` 目录保存所有配置与曲库，解压即用，不写注册表。
 
 ---
 
 ## 📦 便携版目录结构
 
-本工具仅发布便携绿色版，解压后直接双击 `52KouQing.exe` 即可运行：
+本工具仅发布便携绿色版，解压后直接双击 `52KouQin.exe` 即可运行：
 
 ```text
-52KouQing\
-├─ 52KouQing.exe        # 主程序（单文件独立可执行程序）
+52KouQin\
+├─ 52KouQin.exe        # 主程序（单文件独立可执行程序）
 └─ data\
    ├─ settings.json     # 外观主题、演奏设置与全局热键配置
    ├─ library.json      # 我的曲库索引与简谱数据
@@ -101,8 +101,8 @@ _5 _6 _7 1 | 2 3 4 #4 | 5 6 7 ^1 | ^2:1.5 ^1:0.5 0:1
 需要 **Go 1.27.3+**（Windows x64，纯 Go 零 CGO，无需 Visual Studio 或 GCC）：
 
 ```powershell
-git clone https://github.com/hengxin007/52KouQing.git
-cd 52KouQing
+git clone https://github.com/hengxin007/52KouQin.git
+cd 52KouQin
 .\build.bat
 ```
 
@@ -112,7 +112,7 @@ cd 52KouQing
 
 - **交流社区**：[LINUX DO](https://linux.do/)（真诚、友善、团结、专业）
 - **曲谱素材**：[MidiShow 曲谱站](https://www.midishow.com/)
-- **开源仓库**：[github.com/hengxin007/52KouQing](https://github.com/hengxin007/52KouQing)
+- **开源仓库**：[github.com/hengxin007/52KouQin](https://github.com/hengxin007/52KouQin)
 
 ## 📄 开源协议
 

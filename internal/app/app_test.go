@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/hengxin007/52KouQing/internal/core"
+	"github.com/hengxin007/52KouQin/internal/core"
 )
 
 func saveTesterPNG(t *testing.T, tt *ui.Tester, path string) {
@@ -72,7 +72,7 @@ func TestKanoUINavigationAndInteractions(t *testing.T) {
 		t.Fatalf("click Resources rail failed: %v", err)
 	}
 	tt.Advance(250 * time.Millisecond)
-	if !tt.HasText("MidiShow 曲谱站") || !tt.HasText("52KouQing 开源仓库") {
+	if !tt.HasText("MidiShow 曲谱站") || !tt.HasText("52KouQin 开源仓库") {
 		t.Fatalf("expected MidiShow and GitHub cards on Resources view, texts=%v", tt.Texts())
 	}
 	if capture {

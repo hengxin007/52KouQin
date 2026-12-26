@@ -581,7 +581,7 @@ func (p *HarmonicaPlayer) worker(done chan<- struct{}, songID string, plan []Pla
 				if err == windows.ERROR_ACCESS_DENIED && selfRID < secMandatoryHighRID {
 					p.mu.Lock()
 					p.state = StateIdle
-					p.statusMsg = "权限不足(UIPI)：目标以管理员运行，请以管理员身份运行 52KouQing"
+					p.statusMsg = "权限不足(UIPI)：目标以管理员运行，请以管理员身份运行 52KouQin"
 					p.mu.Unlock()
 					p.emitState()
 					return
@@ -592,7 +592,7 @@ func (p *HarmonicaPlayer) worker(done chan<- struct{}, songID string, plan []Pla
 				if targetRID > selfRID && targetRID >= secMandatoryHighRID {
 					p.mu.Lock()
 					p.state = StateIdle
-					p.statusMsg = "权限不足(UIPI)：请以管理员身份运行 52KouQing"
+					p.statusMsg = "权限不足(UIPI)：请以管理员身份运行 52KouQin"
 					p.mu.Unlock()
 					p.emitState()
 					return
@@ -888,13 +888,13 @@ type wndClassW struct {
 
 func RunLoopbackSelftest() string {
 	var log strings.Builder
-	fmt.Fprintf(&log, "=== 52KouQing SendInput 环回自检 ===\n")
+	fmt.Fprintf(&log, "=== 52KouQin SendInput 环回自检 ===\n")
 	fmt.Fprintf(&log, "结构体尺寸: INPUT=%d KEYBDINPUT=%d MOUSEINPUT=%d\n",
 		unsafe.Sizeof(winInput{}), unsafe.Sizeof(winKeybdInput{}), unsafe.Sizeof(winMouseInput{}))
 	fmt.Fprintf(&log, "时序保护: 鼠标提前 8/12ms · 同键防吞 30ms · 最短按住 35ms\n")
 
-	clsName, _ := syscall.UTF16PtrFromString("52KouQing_Selftest_Wnd")
-	wndTitle, _ := syscall.UTF16PtrFromString("52KouQing Selftest")
+	clsName, _ := syscall.UTF16PtrFromString("52KouQin_Selftest_Wnd")
+	wndTitle, _ := syscall.UTF16PtrFromString("52KouQin Selftest")
 	hInst := uintptr(windows.CurrentProcess())
 
 	wc := wndClassW{

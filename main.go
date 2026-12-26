@@ -5,22 +5,22 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/hengxin007/52KouQing/internal/app"
-	"github.com/hengxin007/52KouQing/internal/core"
+	"github.com/hengxin007/52KouQin/internal/app"
+	"github.com/hengxin007/52KouQin/internal/core"
 )
 
 func main() {
 	// Runtime Per-Monitor V2 DPI safeguard (in addition to embedded app.manifest)
 	core.EnsurePerMonitorV2DPI()
 
-	mygo.App.SetName("52KouQing")
+	mygo.App.SetName("52KouQin")
 	mygo.App.SetVersion("1.0.0")
 
 	if !mygo.App.RequestSingleInstanceLock() {
 		return
 	}
 
-	// Portable data directory right beside 52KouQing.exe -> .\data\
+	// Portable data directory right beside 52KouQin.exe -> .\data\
 	store := core.NewLibraryStore(core.DefaultDataDir())
 	warn := store.LoadAll()
 
@@ -51,7 +51,7 @@ func main() {
 
 	mygo.App.WhenReady(func() {
 		mainWin = mygo.NewWindow(mygo.WindowOptions{
-			Title:             "52KouQing",
+			Title:             "52KouQin",
 			Width:             1060,
 			Height:            720,
 			MinWidth:          880,
